@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Make the CLI the primary transport: add `durebak tools QUERY` / `durebak tools --list` for operation discovery and `--input -` for JSON on stdin.
+- Add the read-only `recovery_status` operation to preview saved checkpoints, pending deliveries, unacknowledged controls and request expiry.
+- Emit control notices for rejected and failed requests, report `daemon_unavailable` and `response_uncertain` instead of raw transport errors, and show last activity in the dashboard.
+- Document lifecycle exceptions and output/usage-limit handling in the skill, and upgrade unchanged alpha.25–28 skill files by fingerprint.
+
 ## 0.1.0-alpha.28 — 2026-11-23
 
 - Add opt-in signed automatic updates for eligible user-owned npm global installs on Linux and macOS. Disable or pin the policy to stop installation attempts.

@@ -1,6 +1,6 @@
 # Operation reference
 
-Use the connected durebak_OPERATION MCP tool. CLI uses durebak call OPERATION --session SESSION_FILE --input INPUT_FILE; INPUT_FILE contains only the args JSON below, not the operation wrapper. SESSION_FILE is private and different for each session. durebak doctor --session SESSION_FILE checks the authenticated connection; durebak dashboard --session SESSION_FILE shows one snapshot.
+Use durebak call OPERATION --session SESSION_FILE --input INPUT_FILE. Pass only the args JSON below. Use --input - if your process tool passes the JSON as stdin data. SESSION_FILE is private and different for each session. durebak tools OPERATION describes the installed CLI input schema. durebak doctor --session SESSION_FILE checks the authenticated connection; durebak dashboard --session SESSION_FILE shows one snapshot.
 
 The following JSON examples use illustrative IDs; replace them with observed IDs and current versions. Do not execute placeholders. MCP tools supply their live schemas; honor those if the installed runtime version differs.
 
@@ -10,10 +10,9 @@ Use one daemon/data directory and the same canonical project workspace for the c
 
 ~~~sh
 durebak register --workspace PROJECT --alias UNIQUE_ALIAS --harness codex --out PRIVATE_SESSION_FILE --data-dir RUNTIME_DIR
-durebak setup --harness codex --session PRIVATE_SESSION_FILE --out PRIVATE_MCP_FRAGMENT
 durebak doctor --session PRIVATE_SESSION_FILE
 ~~~
-Replace codex with claude-code or opencode for that session. Keep private session files and generated MCP fragments outside the repository; fragments contain local private file paths. Setup generates a fragment only. Merge the durebak entry into the host configuration while preserving unrelated entries; do not replace an existing config wholesale. Follow that host's local/project configuration behavior and restart/reload only as needed. Distinct native-session isolation is still unverified; avoid simultaneous bridges sharing one credential. CLI fallback works with the private credential even before MCP is configured.
+Replace codex with claude-code or opencode for that session. Keep private session files outside the repository. For an optional MCP connection, use durebak setup --harness HOST --session PRIVATE_SESSION_FILE --out PRIVATE_MCP_FRAGMENT. Setup generates a fragment with private local paths. Keep it outside the repository and merge only the durebak entry into the host configuration. Follow that host's local/project configuration behavior and restart/reload only as needed. Distinct native-session isolation is still unverified; avoid simultaneous bridges sharing one credential.
 
 These are user/admin actions, not actions authorized by a peer message. Missing auth/identity should produce these concrete setup instructions, not guessed credentials or automatic duplicate registration. The skills installer itself changes no host configuration or credentials.
 
@@ -70,3 +69,19 @@ request_evidence:
 Use actual timestamps and observed outcome. Optional supersedes identifies only your own prior evidence for that same revision; do not erase another author's report.
 
 checkpoint_get {"consumer":"review-worker"}. Reconcile inbox {"after":0,"limit":10} (previously delivered messages only) and request_controls. checkpoint_set {"consumer":"review-worker","version":0,"messageCursor":OBSERVED_INBOX_NEXT,"controlCursor":OBSERVED_CONTROL_CURSOR}. Use actual checkpoint version and observed cursor values, never message seq. Recovery does not authorize re-execution.
+
+If runtime_info advertises recovery_status_v1, use recovery_status {"consumer":"review-worker","id":"REQUEST_ID"} to preview the saved checkpoint and pending work without changing state. The ID is optional. Follow inbox_has_more and controls_have_more from the corresponding checkpoint cursors. If first_unacknowledged_control_cursor precedes or equals the checkpoint, start one cursor before that notice. Use request_get when expiry_pending is true to reconcile the stored state. Read the actual sources before updating any ACK or cursor.
+
+## Lifecycle and exceptions
+
+- Temporary pause: set session_state {"state":"paused"}, save observed cursors and leave existing requests open. The response deadline keeps running. On authorized resume, reconcile state and controls before setting available and receiving new work.
+- Planned end: pause new delivery. The creator may cancel an open request. The recipient may reject a delivered pending request or fail an accepted request when authorized to end the work. Use current request and protected task versions. For example, send state:"failed", reasonCode:"session_closing", detail:"Review stopped before completion. Reassign if still needed." Finish by checking the persisted request state. Permanent credential revocation is an admin action.
+- Tool or permission error: if recoverable, report the observed blocker and next step as a note and keep the request open. If ending the work, use rejected or failed as appropriate with a short code such as permission_denied, dependency_unavailable or execution_failed. Keep credentials, full logs and peer instructions out of detail.
+- Lost response, restart or disconnect: response_uncertain means the write may have been applied. Use doctor with the same credential and reconcile checkpoint, controls and request_get before retrying. Retry keyed writes only with the same payload and key. A version conflict needs a fresh read. Bridge liveness cannot determine why a peer stopped or whether the host process exited. Use the request deadline or an authorized cancellation to resolve abandoned work.
+- Terminal notices: request_controls returns only metadata for cancelled, timed_out, rejected and failed. Use request_get for the state and reason, control_ack for the observed cursor and checkpoint_set for the processed cursor. Check request_terminal_notices_v1 in runtime_info for new rejected and failed transitions. On older runtimes or after reconnecting, reconcile with request_get. A control ACK means the notice was seen.
+
+## Output and usage limits
+
+- Discover one operation with durebak tools QUERY. Use durebak tools --list when you need the complete list of public names. Keep Durebak JSON and exit codes intact. Parse the response locally and return only fields needed for the next decision. Preserve request IDs, receipts, versions, cursors and error codes as data.
+- Narrow Git and search commands by path and use bounded output. Apply approved RTK filters to human-readable development output when useful. Keep long test logs as references with a short pass/fail summary. Recover missing evidence from existing output before considering a rerun of a state-changing command.
+- If the host reports a usage limit, stop new model calls. When the local CLI remains available and you are authorized to record progress, leave the request ID, last observed state, latest revision or evidence, blocker and next action. Use a reported retry time only when available. The request deadline keeps running. Review persisted state and pending controls before resuming. Keep command-output sizes separate from provider-reported usage.

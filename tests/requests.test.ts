@@ -73,6 +73,45 @@ test('reconnect checkpoint is session scoped, compare-and-swap and cannot skip u
  assert.equal(store.checkpointGet(c,'runner').message_cursor,0);
  const reopened=new Store(dir,clock);try{assert.deepEqual(reopened.checkpointGet(b,'runner'),saved);}finally{reopened.close();}
 });
+test('recovery status reports saved state and pending work without observing notices or applying expiry',t=>{
+ const {dir,clock,store,a,b,c,advance}=fixture(t);
+ const q=store.requestCreate(a,{to:b.id,body:'Private question',key:'q',deadlineMs:10000,task:{title:'Private task',criteria:'Private criteria'}});
+ const cancelled=store.requestCreate(a,{to:b.id,body:'Another request',key:'cancel'});
+ store.requestTransition(a,cancelled.id,1,'cancelled');
+ advance(5000);
+ const [delivery]=store.receive(b).items;
+ assert.equal(delivery?.request_id,q.id);
+ store.requestTransition(b,q.id,1,'accepted',{expectedTaskVersion:1});
+ store.setSessionState(b,'paused');
+ advance(5000);
+ const reopened=new Store(dir,clock);
+ try{
+  const view=reopened.recoveryStatus(b,'worker',q.id);
+  assert.deepEqual(view.checkpoint,{consumer:'worker',version:0,message_cursor:0,control_cursor:0});
+  assert.equal(view.inbox_has_more,true);
+  assert.equal(view.controls_have_more,true);
+  assert.equal(typeof view.first_unacknowledged_control_cursor,'number');
+  assert.deepEqual(view.request,{id:q.id,stored_state:'accepted',version:2,task_version:2,deadline_at:q.deadline_at,expiry_pending:true});
+  assert.doesNotMatch(JSON.stringify(view),/Private|receipt/);
+  assert.throws(()=>reopened.recoveryStatus(c,'worker',q.id),/not_found/);
+  assert.throws(()=>reopened.controlAck(b,view.first_unacknowledged_control_cursor!),/control_not_observed/);
+  assert.deepEqual(reopened.recoveryStatus(b,'worker',q.id),view);
+  assert.equal(reopened.requestGet(b,q.id).state,'timed_out');
+  const notices=reopened.requestControls(b);
+  reopened.checkpointSet(b,{consumer:'worker',version:0,messageCursor:reopened.inbox(b).next,controlCursor:notices.next});
+  const unacked=reopened.recoveryStatus(b,'worker');
+  assert.equal(unacked.controls_have_more,false);
+  assert.equal(unacked.first_unacknowledged_control_cursor,view.first_unacknowledged_control_cursor);
+  assert.equal(unacked.request,null);
+  for(const notice of notices.items)reopened.controlAck(b,notice.cursor);
+  const settled=reopened.recoveryStatus(b,'worker',q.id);
+  assert.equal(settled.inbox_has_more,false);
+  assert.equal(settled.controls_have_more,false);
+  assert.equal(settled.first_unacknowledged_control_cursor,null);
+  assert.equal(settled.request?.stored_state,'timed_out');
+  assert.equal(settled.request?.expiry_pending,false);
+ }finally{reopened.close();}
+});
 test('cancelled in-flight delivery never becomes a new queue item after receipt lease expiry',t=>{
  const {store,a,b,advance}=fixture(t);const q=store.requestCreate(a,{to:b.id,body:'q',key:'q'});
  advance(5000);assert.equal(store.receive(b).items.length,1);store.requestTransition(a,q.id,1,'cancelled');
@@ -84,6 +123,36 @@ test('rejection needs an explicit bounded reason and preserves the terminal expl
  assert.throws(()=>store.requestTransition(b,q.id,1,'rejected'),/reason_required/);
  const closed=store.requestTransition(b,q.id,1,'rejected',{reasonCode:'scope_unavailable',detail:'Cannot access the requested files.'});
  assert.equal(closed.reason_code,'scope_unavailable');assert.equal(store.requestGet(a,q.id).detail,'Cannot access the requested files.');
+});
+test('rejection and failure are durable body-free notices even when the requester is paused',t=>{
+ const {dir,clock,store,a,b,c,advance}=fixture(t);
+ for(const [state,reasonCode] of [['rejected','permission_denied'],['failed','session_closing']] as const){
+  const q=store.requestCreate(a,{to:b.id,body:'q',key:state});
+  advance(5000);
+  const {items:[delivery]}=store.receive(b);
+  assert.equal(delivery?.request_id,q.id);
+  store.ack(b,delivery!.id,delivery!.receipt);
+  const current=state==='failed'?store.requestTransition(b,q.id,1,'accepted'):q;
+  store.setSessionState(a,'paused');
+  store.requestTransition(b,q.id,current.version,state,{reasonCode,detail:'Private failure explanation.'});
+  assert.throws(()=>store.requestTransition(b,q.id,current.version,state,{reasonCode,detail:'Duplicate.'}),/request_terminal/);
+ }
+ const reopened=new Store(dir,clock);
+ try{
+  assert.equal(reopened.receive(a).items.length,0);
+  assert.equal(reopened.requestControls(c).items.length,0);
+  const page=reopened.requestControls(a);
+  assert.deepEqual(page.items.map(n=>n.reason),['rejected','failed']);
+  assert.ok(!JSON.stringify(page).includes('Private failure explanation.'));
+  for(const notice of page.items){
+   const request=reopened.requestGet(a,notice.request_id);
+   assert.equal(request.state,notice.reason);
+   assert.equal(request.detail,'Private failure explanation.');
+   assert.equal(reopened.controlAck(a,notice.cursor).host_stopped,'unknown');
+  }
+  const checkpoint=reopened.checkpointSet(a,{consumer:'reader',version:0,messageCursor:0,controlCursor:page.next});
+  assert.equal(reopened.requestControls(a,checkpoint.control_cursor).items.length,0);
+ }finally{reopened.close();}
 });
 test('request list keeps encoded reasons bounded without losing pagination',t=>{
  const {store,a,b,advance}=fixture(t);

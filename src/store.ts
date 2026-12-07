@@ -108,7 +108,11 @@ export class Store {
     return this.transaction(()=>{
     const now=this.clock.now(),sessions=this.sessions(actor,data.sessionAfter,20),requests=this.requests.list(actor,data.requestAfter,10,now);
     return {mode:'cooperative',auto_wake:false,observed_at:now,self:this.sessionHealth(actor,actor.id,epoch,now),
-      sessions:{...sessions,items:sessions.items.map(s=>{const health=this.sessionHealth(actor,s.id,epoch,now),alias=encodedPreview(s.alias,100);return {id:s.id,alias,alias_truncated:alias!==s.alias,provider:s.provider,availability:health.availability,bridge:health.bridge.state,duplicate_bridge:health.bridge.duplicate,last_contact_at:health.bridge.last_seen_at};})},
+      sessions:{...sessions,items:sessions.items.map(s=>{
+        const health=this.sessionHealth(actor,s.id,epoch,now),alias=encodedPreview(s.alias,100);
+        return {id:s.id,alias,alias_truncated:alias!==s.alias,provider:s.provider,availability:health.availability,
+          bridge:health.bridge.state,duplicate_bridge:health.bridge.duplicate,last_contact_at:health.bridge.last_seen_at,last_activity_at:health.last_activity_at};
+      })},
       requests:{...requests,items:requests.items.map(q=>{
         const verification=this.verification.status(actor,q.id,now),review=this.reviews.summary(actor,q.id,now);
         const attempt=this.one<{status:string}>(`SELECT COALESCE(driver_outcome,state) AS status FROM work_attempts
@@ -150,6 +154,7 @@ export class Store {
   requestControls(actor:Session,after=0,limit=10){return this.requests.controls(actor,after,limit);}
   controlAck(actor:Session,cursor:number){return this.requests.controlAck(actor,cursor);}
   checkpointGet(actor:Session,consumer:string){return this.requests.checkpointGet(actor,consumer);}
+  recoveryStatus(actor:Session,consumer:string,id?:string){return this.requests.recoveryStatus(actor,consumer,id);}
   checkpointSet(actor:Session,input:z.input<typeof checkpointSchema>){return this.requests.checkpointSet(actor,input);}
   expireRequests(){this.requests.expire();}
   private enqueue(actor:Session,input:z.input<typeof sendSchema>,decisionTime=this.clock.now()):Message{return messageQueue(this.db).enqueue(actor,input,decisionTime);}

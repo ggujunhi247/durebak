@@ -105,8 +105,10 @@ export class RequestRepository {
    if(['rejected','failed'].includes(state)&&(!data.reasonCode||!data.detail))fail('reason_required');
    this.tasks.apply(q,state,data.expectedTaskVersion);
    this.run('UPDATE requests SET state=?,version=version+1,reason_code=?,detail=? WHERE id=?',state,data.reasonCode??null,data.detail??null,id);
-   if(state==='cancelled')this.notice(q,state,now);
-   if(state!=='accepted')this.run("UPDATE messages SET status='expired',lease_until=NULL WHERE status='queued' AND id IN (SELECT message_id FROM request_messages WHERE request_id=?)",id);
+   if(state!=='accepted'){
+    this.notice(q,state,now);
+    this.run("UPDATE messages SET status='expired',lease_until=NULL WHERE status='queued' AND id IN (SELECT message_id FROM request_messages WHERE request_id=?)",id);
+   }
    return this.snapshot(this.visible(actor,id),actor);
   });
  }
@@ -179,6 +181,22 @@ export class RequestRepository {
  }
  checkpointGet(actor:Session,consumer:string):Checkpoint {
   short.parse(consumer);return this.one<Checkpoint>('SELECT consumer,version,message_cursor,control_cursor FROM consumer_checkpoints WHERE session_id=? AND consumer=?',actor.id,consumer)??{consumer,version:0,message_cursor:0,control_cursor:0};
+ }
+ recoveryStatus(actor:Session,consumer:string,id?:string){
+  const request=id===undefined?null:this.visible(actor,id);
+  const checkpoint=this.checkpointGet(actor,consumer);
+  const firstUnacknowledged=this.one<{cursor:number}>('SELECT cursor FROM request_controls WHERE recipient=? AND acked_ms IS NULL ORDER BY cursor LIMIT 1',actor.id);
+  return {
+   checkpoint,
+   inbox_has_more:Boolean(this.one('SELECT 1 FROM delivery_audit WHERE recipient=? AND cursor>? LIMIT 1',actor.id,checkpoint.message_cursor)),
+   controls_have_more:Boolean(this.one('SELECT 1 FROM request_controls WHERE recipient=? AND cursor>? LIMIT 1',actor.id,checkpoint.control_cursor)),
+   first_unacknowledged_control_cursor:firstUnacknowledged?.cursor??null,
+   request:request&&{
+    id:request.id,stored_state:request.state,version:request.version,deadline_at:request.deadline_at,
+    task_version:this.tasks.summary(actor,request)?.version??null,
+    expiry_pending:!terminal(request.state)&&request.deadline_at<=this.clock.now(),
+   },
+  };
  }
  checkpointSet(actor:Session,input:z.input<typeof checkpointSchema>):Checkpoint {
   const data=checkpointSchema.parse(input);

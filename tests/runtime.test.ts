@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startRuntime } from '../src/runtime.js';
+import { receiveReady } from './fixtures/receive-ready.js';
 
 async function setup(t: test.TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'durebak-http-'));
@@ -24,10 +25,9 @@ test('real HTTP bus derives sender from credential and rejects forged identity a
   const sent = await (await post('/v1/session', a.token, { operation:'send', args:{ to:b.session.id, body:'hello', key:'k' } })).json();
   assert.ok(sent.id);
   assert.equal((await (await post('/v1/session',b.token,{operation:'receive',args:{}})).json()).items.length,0);
-  await new Promise(resolve=>setTimeout(resolve,5100));
-  const inbox = await (await post('/v1/session', b.token, { operation:'receive', args:{} })).json();
-  assert.equal(inbox.items[0].sender, a.session.id);
-  assert.equal(inbox.items[0].body, 'hello');
+  const [message] = await receiveReady(async()=>await (await post('/v1/session', b.token, { operation:'receive', args:{} })).json(),1);
+  assert.equal(message?.sender, a.session.id);
+  assert.equal(message?.body, 'hello');
 });
 
 test('runtime rejects duplicate daemon and oversized requests without revealing tokens', async t => {
@@ -74,10 +74,12 @@ test('clean daemon restart preserves session credentials and messages at a new e
   const post=async(operation:string,args:unknown)=>fetch(runtime.url+'/v1/session',{method:'POST',headers:{authorization:`Bearer ${a.token}`,'content-type':'application/json'},body:JSON.stringify({operation,args})});
   await post('send',{to:a.session.id,body:'durable',key:'k'});
   await runtime.close(); runtime=await startRuntime(dir);
-  await new Promise(resolve=>setTimeout(resolve,5100));
-  const response=await post('receive',{});
-  assert.equal(response.status,200);
-  assert.equal((await response.json()).items[0].body,'durable');
+  const [message]=await receiveReady(async()=>{
+    const response=await post('receive',{});
+    assert.equal(response.status,200);
+    return await response.json();
+  },1);
+  assert.equal(message?.body,'durable');
 });
 
 test('escaped message and artifact bodies can be fully paged within the HTTP budget', async t => {

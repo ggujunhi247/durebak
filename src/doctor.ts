@@ -9,11 +9,13 @@ interface Check {name:CheckName;status:'pass'|'fail'|'unknown';reason_code:strin
 const actions:Record<string,string>={
  unsupported_node:'Use Node.js 24 or later.',credential_unavailable:'Check the private session credential file.',
  daemon_unavailable:'Start the Durebak daemon and retry.',unauthorized:'Ask the user to register a new session credential.',
+ response_uncertain:'Check the local connection and re-read the request state before retrying a write.',
  incompatible_runtime:'Use a compatible Durebak client and daemon.',identity_mismatch:'Use the credential for the intended Durebak session.',
  version_mismatch:'Use matching Durebak client and daemon versions.',ready:'Durebak transport is ready; host readiness remains unverified.',
- bridge_unknown:'Connect a session-scoped MCP bridge; this does not resume a native session.',
- bridge_fresh:'Bridge contact is recent; check declared availability separately.',bridge_stale:'Check the MCP bridge connection and retry later.',
- bridge_offline:'Reconnect the MCP bridge; native process state remains unverified.',
+ bridge_unknown:'Use durebak call with this credential. Connect a session-scoped bridge only if you use MCP.',
+ bridge_fresh:'Bridge contact is recent; check declared availability separately.',
+ bridge_stale:'Use durebak call. Check the bridge connection only if you use MCP.',
+ bridge_offline:'Use durebak call. Reconnect the bridge only if you use MCP.',
 };
 const healthSchema=z.object({session_id:z.string(),bridge:z.object({state:z.enum(['unknown','fresh','stale','offline']),last_seen_at:z.number().nullable(),active_count:z.number().int().nonnegative(),duplicate:z.boolean()}),last_activity_at:z.number().nullable(),availability:z.enum(['available','busy','paused']),host:z.literal('unknown'),readiness:z.literal('unknown'),progress:z.literal('unknown'),auto_wake:z.literal(false)});
 export interface DoctorResult {client_version:string;protocol_version:number;ok:boolean;code:string;checks:Check[];runtime_version?:string;schema_version?:number;session_id?:string;health?:SessionHealth}

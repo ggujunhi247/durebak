@@ -8,6 +8,7 @@ import {request,adminCall} from '../src/client.js';
 import {z} from 'zod';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import {receiveReady} from './fixtures/receive-ready.js';
 
 test('HTTP and real MCP share request ACL, delivery, completion and recovery checkpoint',async t=>{
  const root=mkdtempSync(join(tmpdir(),'durebak-request-http-'));const runtime=await startRuntime(root);
@@ -36,6 +37,15 @@ test('HTTP and real MCP share request ACL, delivery, completion and recovery che
  const cursor=(await call('inbox',{})).next;
  const cp=await call('checkpoint_set',{consumer:'worker',version:0,messageCursor:cursor,controlCursor:0});
  assert.equal((await http(b.token,'checkpoint_get',{consumer:'worker'})).version,cp.version);
+ const recovery={consumer:'worker',id:q.id};
+ const view=await http(b.token,'recovery_status',recovery);
+ assert.deepEqual(await call('recovery_status',recovery),view);
+ assert.equal(view.request.stored_state,'completed');
+ assert.equal(view.checkpoint.version,cp.version);
+ await assert.rejects(http(c.token,'recovery_status',recovery),/not_found/);
+ await http(c.token,'recovery_status',{consumer:'worker'});
+ assert.equal((await http(c.token,'session_health')).last_activity_at,null);
+ assert.ok((await http(a.token,'runtime_info')).capabilities.includes('recovery_status_v1'));
  assert((await http(a.token,'runtime_info')).capabilities.includes('request_threads_v1'));
  const protectedInput={to:b.session.id,body:'protected question',key:'protected',priority:'urgent',urgentReason:'test immediate task',task:{title:'private task',criteria:'private criteria'}};
  const taskPreview=await http(a.token,'request_preview',{request:protectedInput});
@@ -59,11 +69,15 @@ test('HTTP and real MCP share request ACL, delivery, completion and recovery che
  await call('receive',{});const handles=await call('request_attachments',{id:attachmentRequest.id});
  assert.equal((await call('attachment_read',{id:handles.items[0].id})).content,'private attachment');
  await assert.rejects(http(c.token,'attachment_read',{id:handles.items[0].id}),/not_found/);
- const reviewRequest=await http(a.token,'request_create',{to:b.session.id,body:'revision question',task:protectedInput.task,key:'revision-review'});await new Promise(resolve=>setTimeout(resolve,5100));await call('receive',{});await call('request_transition',{id:reviewRequest.id,version:1,state:'accepted',expectedTaskVersion:1});
+ const reviewRequest=await http(a.token,'request_create',{to:b.session.id,body:'revision question',task:protectedInput.task,key:'revision-review'});
+ const [reviewDelivery]=await receiveReady(()=>call('receive',{}),1);assert.equal(reviewDelivery?.request_id,reviewRequest.id);
+ await call('request_transition',{id:reviewRequest.id,version:1,state:'accepted',expectedTaskVersion:1});
  const privateResult=await call('attachment_put',{name:'result',content:'private revision source',key:'revision-upload'});
  const revision=await call('request_revision',{id:reviewRequest.id,version:2,expectedTaskVersion:2,uploadId:privateResult.id,key:'revision'});
  assert.equal((await http(a.token,'request_bundle',{id:reviewRequest.id})).verification.status,'waiting_delivery');
- await new Promise(resolve=>setTimeout(resolve,5100));await http(a.token,'receive');assert.equal((await http(a.token,'request_revisions',{id:reviewRequest.id})).items[0].id,revision.id);
+ const deliveries=await receiveReady(()=>http(a.token,'receive'),3);
+ assert.ok(deliveries.some(item=>item.request_id===reviewRequest.id&&item.message_kind==='note'));
+ assert.equal((await http(a.token,'request_revisions',{id:reviewRequest.id})).items[0].id,revision.id);
  const evidence=await http(a.token,'request_evidence',{id:reviewRequest.id,revisionId:revision.id,procedure:'npm test',result:'pass',attempt:'a1',key:'e1',startedAt:Date.now()-1000,endedAt:Date.now()});
  assert.equal((await call('request_verification',{id:reviewRequest.id})).status,'reported_pass');assert.equal((await call('request_evidence_read',{id:evidence.id})).content,'npm test');
  assert.equal((await call('request_evidence_list',{id:reviewRequest.id})).items[0].source,'self_reported');
