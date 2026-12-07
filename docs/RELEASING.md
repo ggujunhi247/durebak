@@ -1,5 +1,7 @@
 # Release runbook
 
+Starting with alpha.28, publish annotated release tags. The protected npm environment supplies the Ed25519 signing secret to the signing step. The job validates the package digest and generates four platform envelopes valid for seven days from tag creation. GitHub publication consumes the envelopes, and npm publication uses its separate OIDC authorization. To rotate a key, first release a manually installable updater that trusts the new public key, then replace the signing secret. Clients without a currently trusted key must update manually.
+
 The source repository is `ggujunhi247/durebak`. [durebak@0.1.0-alpha.2](https://www.npmjs.com/package/durebak/v/0.1.0-alpha.2) is the first public npm release. It was bootstrapped with account 2FA from the verified tarball in the [GitHub prerelease](https://github.com/ggujunhi247/durebak/releases/tag/v0.1.0-alpha.2); that manual publication has no OIDC provenance. Configure the npm trusted publisher before the next automated release.
 
 ## One-time setup
@@ -45,11 +47,23 @@ Workflow changes must also pass `actionlint` (CI pins 1.7.12 and verifies its ar
 
 A successful website login is not proof of CLI authentication. Check `npm whoami --registry=https://registry.npmjs.org` before publishing. If the web login process fails, start a new `npm login --auth-type=web` and finish its CLI authorization; never copy credentials into issues or chat.
 
-If npm rejects publication because 2FA is required, configure 2FA in the account settings and complete any subsequent publish authorization directly through npm. Do not disable 2FA or create a bypass token to work around this gate. Authentication failure does not mean a version was published: inspect `npm view durebak@VERSION version` before retrying. A network timeout is ambiguous; verify registry state first.
+If npm rejects publication because 2FA is required, configure 2FA in the account settings and complete any subsequent publish authorization directly through npm. Do not disable 2FA or create a bypass token to work around this gate. Authentication failure does not mean a version was published: inspect `npm view durebak@VERSION version` before retrying. A network timeout is ambiguous; verify registry state first. npm may also accept a publish request while reporting that the package is still being processed. Acceptance is not proof of public availability. For releases containing the registry visibility fix, the helper performs up to 30 metadata reads with 10-second intervals after one successful publish, then fails closed if the version remains absent. It never resubmits publication during that wait; network errors and artifact mismatches still stop immediately. If processing exceeds this window, inspect registry availability before another manual retry. Older immutable tags retain their original immediate-read helper.
 
 Retain the successful rehearsal's `release` artifact and its checksum. Revalidate the tag, main ancestry and tarball checksum before publishing that exact artifact. Never move an existing version tag to include later documentation edits. If product/package changes are needed, create a new version and rehearsal. After publication, download the registry tarball, compare it with the released artifact, and repeat the installed-package smoke test.
 
 ## Repository controls
+
+Verified GitHub configuration (2026-10-11):
+
+- Default branch: `main`; the repository About homepage links to [installation and update instructions](https://github.com/ggujunhi247/durebak/blob/main/docs/INSTALLATION.md).
+- Main merges require an up-to-date branch and GitHub Actions checks `workflows`, `verify (ubuntu-latest, 24)`, `verify (macos-latest, 24)`, `secret-scan`, and `storage-probe` (GitHub Actions App ID 15368). The Windows probe is a required preparation check, not a claim of Windows runtime support.
+- Existing PR protection remains enabled, with zero required human approvals for the current single-maintainer setup. Administrator enforcement is disabled; required checks describe the normal merge path, not an administrator-proof guarantee. Force pushes and branch deletion are disabled.
+- Actions defaults to read-only workflow permissions and cannot approve PR reviews. Specific release jobs declare their needed permissions, including OIDC `id-token: write` only for npm publication.
+- The `npm` environment requires repository-owner review and allows only the `main` branch. npm separately trusts `ggujunhi247/durebak`, workflow `release.yml`, environment `npm`; successful alpha.24 OIDC delivery is recorded in [the release run](https://github.com/ggujunhi247/durebak/actions/runs/38117312373).
+- The active `Protect release tags` ruleset blocks updates/deletions of `v*` tags with no bypass actors. The alpha.24 release is a prerelease; its edited description links verified npm/GitHub installation and states remaining automatic-install/Windows limitations. Editing description text did not change the published assets or tag.
+
+These are live repository settings, not settings installed by cloning this source. Recheck them when repository ownership, workflow names, environments or check names change. Renaming a required check must include updating main protection to avoid blocked merges.
+
 
 Release tags matching `v*` are protected against updates and deletion. The GitHub `npm` environment requires repository-owner review and accepts workflow runs from `main`. Dispatch Release from `main` with the version tag supplied as its input. These GitHub controls do not configure npm trusted publishing; the npm package must separately trust this repository, `release.yml`, and environment `npm` before automated publication can work. The initial authenticated bootstrap is a separate path and does not establish OIDC provenance.
 

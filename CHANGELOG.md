@@ -1,6 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.28 — 2026-11-23
+
+- Add opt-in signed automatic updates for eligible user-owned npm global installs on Linux and macOS. Disable or pin the policy to stop installation attempts.
+- Stage and verify releases before switching, fence active work across known data directories, and register independent recovery before changing the active package.
+- Publish platform-specific Ed25519 update envelopes alongside the GitHub prerelease artifact.
+
+## 0.1.0-alpha.27 — 2026-11-23
+
+- Record independent review decisions for delivered result revisions and preserve prior decisions when an artifact changes.
+- Record participant-reported deployment evidence with the approved revision, source commit and package digest.
+- Show execution observations, verification, review and deployment reports separately in the CLI dashboard.
+
+## 0.1.0-alpha.26 — 2026-11-23
+
+- Add a per-directory maintenance lock shared by the daemon and MCP bridge, and defer maintenance while managed work has an unresolved execution record.
+- Preserve independently replaced skill files during rollback and document how to prepare an isolated Antigravity profile.
+- Keep update notifications available. Automatic installation remains disabled pending operational release signing, installation ownership checks and independent recovery.
+
+## 0.1.0-alpha.25 — 2026-11-23
+
+- Distribute the same Durebak skill and operations reference through the CLI and the shared Claude Code/Codex Git marketplace.
+- Upgrade an unchanged alpha.24 skill by its published content fingerprint and report updated paths.
+- Add a two-session first-exchange walkthrough, selected host-pair testing, and an opt-in Antigravity reviewer with an isolated profile.
+- Stop retrying Claude combinations in a matrix after its weekly usage limit is reported.
+- Refresh runtime dependencies to versions that pass the production dependency audit.
+
+## 0.1.0-alpha.24 — 2026-10-11
 
 - Add session-independent update discovery, numeric release/channel comparison and separate npm/GitHub availability reports. Fixed HTTPS sources, bounded responses and pagination; no remote commands or automatic downgrades.
 - Add opt-in private notification policy, pin/disable/status and hourly notification workers scheduled through macOS launchd/Linux systemd user services. Default CLI remains offline; notices use cached TTY stderr and preserve MCP/JSON output.
