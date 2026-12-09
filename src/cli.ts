@@ -55,16 +55,22 @@ const output = (value:unknown) => process.stdout.write(JSON.stringify(value)+'\n
 function required(value: string | undefined, name: string) { if (!value) fail(`missing_${name}`); return value; }
 
 const inputLimit = 131072;
+const stdinIdleMs = 10000;
 async function readCallInput(source: string) {
   if (source === '-' && process.stdin.isTTY) fail('stdin_required');
   const stream = source === '-' ? process.stdin : createReadStream(resolve(source));
   const chunks: Buffer[] = [];
   let bytes = 0;
-  for await (const chunk of stream) {
-    bytes += chunk.length;
-    if (bytes > inputLimit) fail('request_too_large');
-    chunks.push(chunk);
-  }
+  // An open pipe that never sends EOF would otherwise block forever.
+  const idle = source === '-' ? setTimeout(() => stream.destroy(new DomainError('stdin_timeout')), stdinIdleMs) : undefined;
+  try {
+    for await (const chunk of stream) {
+      idle?.refresh();
+      bytes += chunk.length;
+      if (bytes > inputLimit) fail('request_too_large');
+      chunks.push(chunk);
+    }
+  } finally { clearTimeout(idle); }
   const input = Buffer.concat(chunks,bytes);
   if (!isUtf8(input)) fail('invalid_json');
   return input.toString('utf8');

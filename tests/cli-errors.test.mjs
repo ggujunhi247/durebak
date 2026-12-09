@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
+import {once} from 'node:events';
 import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -64,6 +65,26 @@ test('explicit standard input keeps the JSON limit and rejects conflicting input
   assert.deepEqual(JSON.parse(result.stderr),{error});
   assert.equal(result.stdout,'');
  }
+});
+test('every public operation has an exact input schema',()=>{
+ const {operations}=JSON.parse(run('tools','--list').stdout);
+ for(const operation of operations){
+  const result=run('tools',operation);
+  assert.equal(result.status,0,operation+': '+result.stderr);
+  const {tools:[tool],total}=JSON.parse(result.stdout);
+  assert.equal(total,1,operation);
+  assert.equal(tool.inputSchema?.type,'object',operation);
+ }
+});
+test('standard input that stays open without data fails instead of hanging',async()=>{
+ const child=spawn(process.execPath,['dist/cli.js','call','send','--session','unused.json','--input','-'],{stdio:['pipe','pipe','pipe']});
+ let stderr='';child.stderr.setEncoding('utf8').on('data',d=>{stderr+=d;});
+ const kill=setTimeout(()=>child.kill(),20000);
+ try{
+  const [code]=await once(child,'exit');
+  assert.equal(code,1);
+  assert.deepEqual(JSON.parse(stderr),{error:'stdin_timeout'});
+ }finally{clearTimeout(kill);child.stdin.destroy();}
 });
 test('unknown CLI commands report the command error before requiring a session',()=>{
  const result=run('typo');assert.equal(result.status,1);assert.deepEqual(JSON.parse(result.stderr),{error:'unknown_command'});

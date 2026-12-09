@@ -183,6 +183,9 @@ export class RequestRepository {
   short.parse(consumer);return this.one<Checkpoint>('SELECT consumer,version,message_cursor,control_cursor FROM consumer_checkpoints WHERE session_id=? AND consumer=?',actor.id,consumer)??{consumer,version:0,message_cursor:0,control_cursor:0};
  }
  recoveryStatus(actor:Session,consumer:string,id?:string){
+  return transaction(this.db,()=>this.recoveryStatusWithinTransaction(actor,consumer,id));
+ }
+ private recoveryStatusWithinTransaction(actor:Session,consumer:string,id?:string){
   const request=id===undefined?null:this.visible(actor,id);
   const checkpoint=this.checkpointGet(actor,consumer);
   const firstUnacknowledged=this.one<{cursor:number}>('SELECT cursor FROM request_controls WHERE recipient=? AND acked_ms IS NULL ORDER BY cursor LIMIT 1',actor.id);

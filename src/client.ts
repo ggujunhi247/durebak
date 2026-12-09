@@ -26,6 +26,21 @@ export async function request(directory: string, token: string, path: string, pa
   if (Buffer.byteLength(text) > 131072) fail('request_too_large');
   try {
     const response = await fetch(new URL(path, url), { method:'POST', headers:{ authorization:`Bearer ${token}`, 'content-type':'application/json' }, body:text, redirect:'error', signal:AbortSignal.timeout(options?.timeoutMs ?? 15000) });
+    // A non-OK status means the runtime rolled back, so an unreadable error body is a definite failure, not an uncertain write.
+    if (!response.ok) {
+      let body: unknown;
+      try { body = await readJson(response); } catch { fail('invalid_response'); }
+      const error = z.object({ error:z.string() }).safeParse(body);
+      fail(error.success ? error.data.error : 'invalid_response');
+    }
+    return await readJson(response);
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    if (error instanceof Error && hasErrorCode(error.cause,'ECONNREFUSED')) fail('daemon_unavailable');
+    fail('response_uncertain');
+  }
+}
+async function readJson(response: Response): Promise<unknown> {
     let resultText = '';
     let size = 0;
     const reader = response.body?.getReader();
@@ -39,14 +54,7 @@ export async function request(directory: string, token: string, path: string, pa
       }
       resultText += decoder.decode();
     } finally { await reader.cancel().catch(() => {}); }
-    const result: unknown = JSON.parse(resultText);
-    if (!response.ok) { const error = z.object({ error:z.string() }).parse(result); fail(error.error); }
-    return result;
-  } catch (error) {
-    if (error instanceof DomainError) throw error;
-    if (error instanceof Error && hasErrorCode(error.cause,'ECONNREFUSED')) fail('daemon_unavailable');
-    fail('response_uncertain');
-  }
+    return JSON.parse(resultText);
 }
 export function sessionCall(file: string, operation: Operation, args: unknown) {
   const config = credential(file);

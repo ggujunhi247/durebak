@@ -10,6 +10,7 @@ const actions:Record<string,string>={
  unsupported_node:'Use Node.js 24 or later.',credential_unavailable:'Check the private session credential file.',
  daemon_unavailable:'Start the Durebak daemon and retry.',unauthorized:'Ask the user to register a new session credential.',
  response_uncertain:'Check the local connection and re-read the request state before retrying a write.',
+ invalid_response:'The runtime rejected the call without a readable reason. Check that the daemon on this data directory is Durebak, then retry.',
  incompatible_runtime:'Use a compatible Durebak client and daemon.',identity_mismatch:'Use the credential for the intended Durebak session.',
  version_mismatch:'Use matching Durebak client and daemon versions.',ready:'Durebak transport is ready; host readiness remains unverified.',
  bridge_unknown:'Use durebak call with this credential. Connect a session-scoped bridge only if you use MCP.',

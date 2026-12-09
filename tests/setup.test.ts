@@ -53,7 +53,7 @@ test('a lost write response requires reconciliation and the same key recovers th
  const realFetch=globalThis.fetch;
  let committedId:string|undefined;
  let transportError:Error|undefined;
- t.mock.method(globalThis,'fetch',async(...args:Parameters<typeof fetch>)=>{
+ const fetchMock=t.mock.method(globalThis,'fetch',async(...args:Parameters<typeof fetch>)=>{
   if(transportError)throw transportError;
   const response=await realFetch(...args);
   if(committedId)return response;
@@ -73,6 +73,11 @@ test('a lost write response requires reconciliation and the same key recovers th
  assert.match(diagnosis.checks.find(x=>x.name==='runtime')!.action,/re-read/i);
  transportError=new TypeError('fetch failed',{cause:Object.assign(new Error('refused'),{code:'ECONNREFUSED'})});
  assert.equal((await doctor(file)).code,'daemon_unavailable');
+ // A non-OK status is a definite rejection even when its body is unreadable.
+ for(const body of ['<html>bad gateway</html>','{"unexpected":true}']){
+  fetchMock.mock.mockImplementation(async()=>new Response(body,{status:502}));
+  await assert.rejects(sessionCall(file,'request_create',send),{message:'invalid_response'});
+ }
 });
 
 test('doctor rejects mismatched protocol, schema, identity and version without leaking tokens',async t=>{
