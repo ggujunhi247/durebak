@@ -9,13 +9,14 @@ import { createSetup } from './setup.js';
 import {installSkills} from './skills.js';
 import { doctor } from './doctor.js';
 import { parseArgs } from 'node:util';
-import { openSync, closeSync, writeFileSync, unlinkSync, realpathSync, readFileSync } from 'node:fs';
+import { isUtf8 } from 'node:buffer';
+import { openSync, closeSync, writeFileSync, unlinkSync, realpathSync, createReadStream } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { credential, adminCall, dataDirectory, sessionCall } from './client.js';
 import { DomainError, fail, hash } from './domain.js';
 import { startRuntime, operations, type Operation } from './runtime.js';
-import { serveMcp } from './mcp.js';
+import { serveMcp, toolDescriptions } from './mcp.js';
 import {renderCollaborationStatus,type CollaborationStatus} from './collaboration-status.js';
 import { exportRecord } from './records.js';
 import { storagePaths, managedCredentialPath, managedRecordPath } from './paths.js';
@@ -32,7 +33,9 @@ const help = `Durebak ${version} — local cooperative session bus
   durebak register --workspace PATH --alias NAME --harness codex|claude-code|opencode|other [--out FILE] [--data-dir PATH]
   durebak revoke SESSION_ID [--data-dir PATH]      Revoke a session credential
   durebak mcp --session FILE                      Start session-scoped MCP stdio bridge
-  durebak call OPERATION --session FILE [--json JSON | --input FILE]
+  durebak tools QUERY                            Search operations or show the exact operation input schema
+  durebak tools --list                           List public operation names as JSON
+  durebak call OPERATION --session FILE [--json JSON | --input FILE|-]
   durebak skills --harness codex|claude-code|opencode|all --workspace PATH  Install project skill/command without credentials
   durebak setup --harness codex|claude-code|opencode --session FILE --out FILE
   durebak managed-bind SESSION_ID --harness codex --native-id ID --profile PROFILE --instance ID --key KEY --out FILE [--data-dir PATH]
@@ -46,15 +49,45 @@ Legacy --provider (register) and --host (setup) remain supported; claude aliases
 New installations default to ~/.durebak (explicit data-dir/environment and existing legacy data take precedence).
 Register/export without --out use private credentials/ and records/ below the selected data directory.
 Session credential files are private. Keep them outside your repository.
-call operations: ${Object.keys(operations).join(', ')}
 No provider auto-wake or managed execution in this alpha.
 `;
 const output = (value:unknown) => process.stdout.write(JSON.stringify(value)+'\n');
 function required(value: string | undefined, name: string) { if (!value) fail(`missing_${name}`); return value; }
 
+const inputLimit = 131072;
+const stdinIdleMs = 10000;
+async function readCallInput(source: string) {
+  if (source === '-' && process.stdin.isTTY) fail('stdin_required');
+  const stream = source === '-' ? process.stdin : createReadStream(resolve(source));
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  // An open pipe that never sends EOF would otherwise block forever.
+  const idle = source === '-' ? setTimeout(() => stream.destroy(new DomainError('stdin_timeout')), stdinIdleMs) : undefined;
+  try {
+    for await (const chunk of stream) {
+      idle?.refresh();
+      bytes += chunk.length;
+      if (bytes > inputLimit) fail('request_too_large');
+      chunks.push(chunk);
+    }
+  } finally { clearTimeout(idle); }
+  const input = Buffer.concat(chunks,bytes);
+  if (!isUtf8(input)) fail('invalid_json');
+  return input.toString('utf8');
+}
+
+const toolSearchTerms: Partial<Record<keyof typeof toolDescriptions,string>> = {
+  ack:'acknowledge message',
+  message_read:'read full message',
+  receive:'receive message',
+  recovery_status:'recover checkpoint resume',
+  request_transition:'accept cancel reject request',
+  sessions:'find peer',
+};
+
 async function main() {
   const options = {
-    'update-dir':{type:'string'},channel:{type:'string'},mode:{type:'string'},'native-id':{type:'string'},profile:{type:'string'},instance:{type:'string'},key:{type:'string'},'data-dir':{type:'string'}, workspace:{type:'string'}, alias:{type:'string'}, provider:{type:'string'}, harness:{type:'string'}, out:{type:'string'}, session:{type:'string'}, json:{type:'string'}, input:{type:'string'}, host:{type:'string'}, help:{type:'boolean'},
+    'update-dir':{type:'string'},channel:{type:'string'},mode:{type:'string'},'native-id':{type:'string'},profile:{type:'string'},instance:{type:'string'},key:{type:'string'},'data-dir':{type:'string'}, workspace:{type:'string'}, alias:{type:'string'}, provider:{type:'string'}, harness:{type:'string'}, out:{type:'string'}, session:{type:'string'}, json:{type:'string'}, input:{type:'string'}, host:{type:'string'}, list:{type:'boolean'}, help:{type:'boolean'},
   } as const;
   // Resolve subcommands while respecting values of options placed before them.
   const preliminary=parseArgs({allowPositionals:true,strict:false,options});
@@ -63,6 +96,32 @@ async function main() {
   const command = positionals[0];
   if (values.version===true) { process.stdout.write(version+'\n'); return; }
   if (values.help || !command) { process.stdout.write(help); return; }
+  if (values.list && command !== 'tools') fail('list_requires_tools');
+  if (command === 'tools') {
+    const publicOperations=Object.keys(toolDescriptions) as (keyof typeof toolDescriptions)[];
+    if (values.list) {
+      if (positionals.length>1) fail('choose_query_or_list');
+      output({operations:publicOperations.sort()});
+      return;
+    }
+    const query = required(positionals.slice(1).join(' ').trim().toLowerCase(), 'query');
+    const catalog = publicOperations.map(operation => ({operation,description:toolDescriptions[operation]}));
+    const exact = catalog.find(tool => tool.operation === query);
+    if (exact) {
+      output({tools:[{...exact,inputSchema:z.toJSONSchema(operations[exact.operation],{io:'input'})}],total:1});
+      return;
+    }
+    const words = query.split(/\s+/);
+    const matches = catalog.flatMap(tool => {
+      const nameAndTerms = `${tool.operation} ${toolSearchTerms[tool.operation] ?? ''}`;
+      const description = tool.description.toLowerCase();
+      if (!words.every(word => nameAndTerms.includes(word) || description.includes(word))) return [];
+      return [{tool,score:words.filter(word => nameAndTerms.includes(word)).length}];
+    });
+    matches.sort((a,b) => b.score-a.score);
+    output({tools:matches.slice(0,8).map(({tool}) => tool),total:matches.length});
+    return;
+  }
   if(command==='update'||command==='update-check'){
     output(await handleUpdateCommand(command==='update-check'?'check':positionals[1]??'status',positionals.slice(command==='update-check'?1:2),{...(values.mode===undefined?{}:{mode:values.mode}),...(values.channel===undefined?{}:{channel:values.channel}),...(typeof values.version==='string'?{target:values.version}:{})},updateCommandContext(values['update-dir'])));return;
   }
@@ -122,9 +181,9 @@ async function main() {
   if (command === 'call') {
     const operation = required(positionals[1],'operation');
     if (!Object.hasOwn(operations,operation)) fail('unknown_operation');
-    if (values.json && values.input) fail('choose_json_or_input');
-    const text = values.input ? readFileSync(resolve(values.input),'utf8') : values.json ?? '{}';
-    if (Buffer.byteLength(text)>131072) fail('request_too_large');
+    if (values.json !== undefined && values.input !== undefined) fail('choose_json_or_input');
+    const text = values.input === undefined ? values.json ?? '{}' : await readCallInput(required(values.input,'input'));
+    if (Buffer.byteLength(text)>inputLimit) fail('request_too_large');
     let input: unknown;
     try { input = JSON.parse(text); } catch { fail('invalid_json'); }
     output(await sessionCall(file,operation as Operation,input)); return;

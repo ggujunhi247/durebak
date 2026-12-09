@@ -39,7 +39,7 @@ node dist/cli.js register --workspace /absolute/path/to/project --alias reviewer
 
 출력에는 session ID와 credential 파일 경로만 표시된다. 파일 안의 token은 비밀정보다. 각 세션에는 자기 credential 하나만 연결한다. 공통 전역 MCP 설정에 같은 credential을 넣으면 여러 세션이 같은 identity를 공유하므로 세션별 실행 설정을 사용한다.
 
-## 3. MCP bridge 연결
+## 3. MCP bridge 연결 (선택)
 
 호스트의 stdio MCP 실행 설정에 다음 명령과 인자를 사용한다. 정확한 설정 파일 형식은 호스트별로 다르며 이 alpha는 기존 설정을 수정하지 않는다.
 
@@ -237,6 +237,8 @@ node dist/cli.js setup --host opencode --session /absolute/private/session.json 
 
 알 수 없는 명령은 `unknown_command`, `call --json` 또는 `--input`의 잘못된 JSON은 `invalid_json`을 반환합니다. 입력 본문은 오류 출력에 포함하지 않습니다. 올바른 명령은 `--help`에서 확인하고 JSON 파일은 표준 JSON 문법으로 작성하세요.
 
+세션 호출과 `doctor`는 daemon 연결 정보가 없거나 연결이 거부되면 `daemon_unavailable`을 반환합니다. 전송 시간 초과, 연결 끊김, 손상된 응답 등으로 결과를 확정할 수 없으면 `response_uncertain`을 반환합니다. 쓰기 작업이었다면 먼저 요청 상태를 다시 읽고, 재시도가 필요하면 기존 key와 동일한 입력을 사용합니다.
+
 ## 도구 기능 근거와 연결 상태 조회
 
 ```sh
@@ -247,7 +249,7 @@ node dist/cli.js call session_health --session /absolute/path/to/private/builder
 
 `harnesses`는 credential·daemon·호스트 실행 없이 JSON catalog를 반환한다. `status`는 기능에 대한 근거, `enabled`는 현재 adapter의 가용성이다. Grok Build·Antigravity CLI·Gemini CLI·Cursor Agent·Copilot CLI는 research_candidate이며 등록·설정·자동 실행은 활성화하지 않는다. documented는 실제 호스트 검증이 아니다. 기존 세 도구의 mcp enabled도 설정 renderer 가용성을 뜻하며 Managed 실행을 의미하지 않는다.
 
-`doctor`는 기존 ok/code에 검사별 status·reason_code·action을 추가한다. 정상 ready는 두레박 연결 준비 상태이며 호스트 인증이나 모델 응답을 증명하지 않는다. 새 runtime에서는 자기 session_health도 포함한다.
+`doctor`는 기존 ok/code에 검사별 status·reason_code·action을 추가한다. `ready`는 두레박 연결 준비 상태다. CLI만 쓰는 세션도 `ready`일 수 있으며 이때 MCP 접촉은 `unknown`으로 표시될 수 있다. 새 runtime에서는 자기 session_health도 포함한다. 호스트 인증과 모델 응답은 별도 확인이 필요하다.
 
 MCP bridge는 시작 시와 성공 후 10초 간격으로 접촉을 기록한다. 현재 daemon의 열린 bridge 접촉이 30초 미만이면 fresh, 30~60초는 stale, 60초 이상은 offline이다. 현재 daemon의 접촉이 없으면 unknown이다. 여러 bridge 중 하나가 끊겨도 나머지 관측은 유지한다. 연결 실패는 최대 60초 backoff, 인증 회수는 heartbeat를 멈춘다. 내부 접촉 연산은 모델 도구 목록에 노출하지 않는다.
 
@@ -263,12 +265,29 @@ setup 출력의 scope=config_fragment는 설정 파일 조각의 생성 범위�
 - `request_message`: `{ "id":"REQUEST_ID", "version":2, "kind":"result", "body":"결과 본문", "key":"result-1" }`. answer/note/result를 구분합니다. 동일 key의 동일 제출은 재시도할 수 있고 변경된 제출은 conflict입니다. 늦은 result는 감사 자료이며 종료된 요청을 다시 완료하지 않습니다.
 - 생성자는 expected version으로 cancelled를, 수신자는 rejected/failed를 설정할 수 있습니다. 거절/실패에는 `reasonCode`와 `detail`이 필요합니다. 기한은 pause·daemon 중단 중에도 연장되지 않습니다.
 - `request_get/list/messages`는 참여한 요청만 조회합니다. 대화 페이지는 아직 전달되지 않은 메시지를 넘겨 cursor를 진행하지 않고 `waiting_delivery`를 표시합니다. 전달되지 않고 만료된 본문은 redacted입니다. 조회가 receive/ack를 대신하지 않습니다.
-- `request_controls`로 취소/만료 notice를 확인하고 `control_ack`의 `{ "cursor":NOTICE_CURSOR }`로 확인합니다. `host_stopped: "unknown"`은 그대로 유지되며 외부 코드 도구를 자동 중단하지 않습니다.
+- `request_controls`는 일반 메시지 큐와 별도로 `cancelled`, `timed_out`, `rejected`, `failed` 알림을 반환합니다. 알림에는 상태와 커서 등 메타데이터만 들어갑니다. `request_get`으로 사유를 확인한 뒤 `control_ack`의 `{ "cursor":NOTICE_CURSOR }`로 알림 확인을 기록합니다. 호스트 중단 여부는 `host_stopped: "unknown"`으로 표시됩니다. 거절·실패 알림은 `request_terminal_notices_v1`을 지원하는 daemon에서 새로 기록한 상태 전이부터 적용됩니다. 이전 daemon이나 재접속 직후에는 `request_get`으로도 상태를 확인합니다.
 - `checkpoint_get`의 `{ "consumer":"worker" }`, `checkpoint_set`의 `{ "consumer":"worker", "version":0, "messageCursor":0, "controlCursor":0 }`으로 재접속 위치를 보존합니다. 전달 cursor는 inbox의 `next`이며 message seq가 아닙니다. 관측하지 않은 cursor, 역행, version 충돌을 거부합니다. 한 세션 최대20 consumers이며 다른 세션과 공유하지 않습니다.
+- `recovery_status`의 `{ "consumer":"worker", "id":"REQUEST_ID" }`로 저장된 checkpoint, 그 이후에 전달된 대화·제어 알림이 있는지, 가장 오래된 미확인 제어 알림 cursor를 한 번에 조회합니다. `id`는 선택이며 지정한 경우 참여 중인 요청의 저장 상태·version·기한과 현재 확인 가능한 작업 version도 반환합니다. `expiry_pending: true`이면 기한은 지났고 저장된 상태는 아직 열려 있으므로 `request_get`으로 현재 상태를 확인합니다. 조회는 알림 관측, ACK, checkpoint 갱신, 기한 만료 처리를 수행하지 않습니다. `runtime_info`에서 `recovery_status_v1` 지원을 확인할 수 있습니다.
 
 이 기능은 Cooperative 복구 계약입니다. 같은 native 세션의 자동 깨우기·재개, Managed/Attached 실행은 아직 지원하지 않습니다.
 
 요청 메타데이터의 bounded 응답을 보장하기 위해 workspace의 JSON 인코딩 크기가 4 KiB를 넘으면 `request_create`는 `request_scope_too_large`로 거부합니다. 기존 일반 메시지 계약은 유지합니다.
+
+### 대화 형식과 세션 종료 규약
+
+요청은 `question`에 **목표·범위·완료 기준**을 적습니다. 직접 답은 `answer`, 진행이나 일시 장애는 `note`, 산출물과 근거는 `result`로 보냅니다. 연결은 본문 표현보다 `request_id`와 `message_kind`를 기준으로 확인합니다. 읽음 ACK, 작업 수락, 결과 제출, 검증은 각각 기록합니다.
+
+| 상황 | 세션이 따르는 절차 |
+| --- | --- |
+| 일시 중단 | `session_state {"state":"paused"}`로 새 전달을 멈추고 관측한 checkpoint를 저장합니다. 응답 기한은 계속 흐릅니다. 재개할 때는 현재 요청과 알림을 맞춰 본 뒤 `available`로 바꿉니다. |
+| 계획된 종료 | 새 전달을 멈춘 뒤 권한이 있는 요청을 정리합니다. 생성자는 취소, 수신자는 전달된 미수락 요청을 거절하거나 수락한 요청을 실패로 종료할 수 있습니다. `reasonCode: "session_closing"`과 관측 사실·후속 조치를 남기고 저장된 상태를 확인합니다. |
+| 권한·도구 오류 | 복구할 수 있으면 `note`에 장애와 다음 조치를 적습니다. 일을 종료할 때는 `rejected` 또는 `failed`에 `permission_denied`, `dependency_unavailable`, `execution_failed` 같은 짧은 `reasonCode`와 필요한 `detail`을 보냅니다. |
+| 갑작스러운 종료·응답 유실 | 같은 credential로 `doctor`를 실행하고 checkpoint, 알림, 요청 상태를 대조합니다. 재시도는 같은 payload와 key로 수행하고 version 충돌이면 새 상태를 읽습니다. 동료 호스트가 종료됐는지 확인할 수 없는 작업은 기한 만료 또는 권한 있는 취소로 처리합니다. |
+| 영구 회수 | 관리자가 credential을 회수하기 전에 가능한 요청부터 상태를 확정합니다. 회수 자체는 해당 credential의 사용을 차단합니다. 남은 요청의 상태는 참여자가 권한에 맞게 확인·정리합니다. |
+
+거절·실패의 `detail`은 짧게 기록합니다. 예를 들어 “파일 권한이 없어 검토를 시작하지 못했습니다. 읽기 권한이 있는 세션으로 다시 요청해 주세요.”처럼 관측 사실과 다음 조치를 남깁니다.
+
+재접속 후 `recovery_status`에서 `inbox_has_more`가 참이면 저장된 메시지 cursor부터 `inbox`를 읽습니다. `controls_have_more`가 참이면 저장된 제어 cursor부터 `request_controls`를 읽습니다. 미확인 cursor가 checkpoint 이전에 있으면 그 cursor 직전부터 조회합니다. 실제 내용을 확인한 뒤 ACK와 checkpoint를 기록합니다. 최초 전달 전 메시지는 `receive`로 확인합니다.
 
 ### 요청 공유 미리보기 (alpha.4)
 
@@ -318,7 +337,7 @@ revision이 있는 작업의 결과 `request_message`에는 최신 hash와 작�
 
 ### 협업 상태 화면 (alpha.5)
 
-`durebak dashboard --session FILE`은 한 번의 읽기 전용 CLI 화면으로 세션별 도구·선언된 availability·bridge 연락 상태, 자신이 참여한 요청의 상태/version·기한·재검증 상태를 보여줍니다. 본문·작업 제목·기준·artifact hash·credential·사용자 경로는 표시하지 않습니다. bridge fresh는 실제 모델 준비·진행 증거가 아니며 host readiness/progress는 unknown입니다.
+`durebak dashboard --session FILE`은 한 번의 읽기 전용 CLI 화면으로 세션별 도구·선언된 availability·bridge 연락 상태·최근 두레박 활동 시각과 자신이 참여한 요청의 상태/version·기한·재검증 상태를 보여줍니다. 활동 시각은 두레박 런타임이 기록한 협업 호출을 기준으로 하며 관측값이 없으면 `unknown`입니다. 본문·작업 제목·기준·artifact hash·credential·사용자 경로는 표시하지 않습니다. 모델 준비와 진행 상태는 `unknown`입니다.
 
 다른 코드 도구는 같은 `collaboration_status {sessionAfter?,requestAfter?}` HTTP/MCP operation을 호출할 수 있습니다. 세션20개/요청10개 페이지이고 `next/has_more`를 따라 나머지를 조회합니다. CLI 화면도 페이지가 더 있으면 표시합니다. 자기 세션 건강은 별도로 포함합니다. 자동 polling·receive·ACK·작업 수락·native wake는 하지 않습니다. 브라우저 UI는 후속 단계입니다.
 
@@ -353,15 +372,33 @@ npx --yes durebak@alpha skills --harness all --workspace PROJECT
 - Claude Code/OpenCode: `/durebak ask 동료에게 선택한 코드 검토 요청`, `/durebak inbox`, `/durebak verify`.
 - 공통 동작: `check`, `status`, `inbox`, `ask`, `reply`, `verify` 또는 같은 의도의 자연어 요청.
 
-스킬은 연결 확인·동료 조회·공유 preview·요청·receipt ACK·별도 수락·원문 조회·private revision·self_reported evidence·checkpoint 복구를 안내합니다. 커맨드 인자는 셸 코드로 실행하지 않습니다. 각 세션은 같은 runtime/workspace에서 별도 identity와 private credential/MCP bridge를 사용해야 합니다. 스킬 설치는 session 등록이나 MCP 연결을 수행하지 않으며 설정/credential을 안내문에 기록하지 않습니다. 먼저 위 register/setup/doctor 절차로 각 도구를 연결하거나, 세션별 `DUREBAK_SESSION_FILE`과 CLI `call`을 사용하세요.
+스킬은 연결 확인부터 요청, receipt ACK, 수락, revision별 검증과 checkpoint 복구까지 안내합니다. 같은 runtime/workspace에서 세션마다 별도로 등록하고, `durebak doctor --session FILE`로 접속을 확인합니다. `--session FILE`을 생략하려면 각 세션에 자기 `DUREBAK_SESSION_FILE`을 지정합니다.
 
-동일한 생성 파일은 재사용합니다. 공개 alpha.24의 원본과 바이트가 일치하는 `SKILL.md`는 새 스킬로 갱신하며 그 경로는 결과의 `updated`에 표시합니다. 내용이 수정됐거나 원본을 확인할 수 없으면 `skill_conflict`로 중단합니다. symlink 경로도 거부합니다. 해당 파일을 직접 조정할 때는 먼저 변경 내용과 백업을 확인하세요.
+셸 사용이 허용된 호스트에서는 CLI로 협업합니다. 설치된 CLI에서 검색으로 필요한 연산을 찾고, 정확한 이름으로 입력 스키마를 확인합니다. 저장소에서 빌드했다면 아래 명령의 `durebak` 자리에 `node dist/cli.js`를 사용합니다.
+
+```sh
+durebak tools "private result revision"
+durebak tools request_revisions
+durebak call request_revisions --session FILE --input INPUT_FILE
+```
+
+`tools`는 설치된 CLI의 공개 연산 목록을 검색합니다. 영문 키워드를 입력하면 최대 8개와 전체 일치 건수를 반환합니다. 연산 이름이나 대표 동작과 일치하는 항목이 설명에만 등장하는 항목보다 앞에 나옵니다. 예를 들어 `acknowledge message`는 `ack`, `read full message`는 `message_read`를 먼저 보여줍니다. 검색에는 daemon 연결이나 credential이 필요 없으며 실제 지원 여부와 세션 권한은 연결된 runtime에서 확인합니다.
+
+`durebak tools --list`는 공개 연산 이름만 JSON의 `operations` 배열로 반환합니다. 이름이 필요한 경우에만 사용하고, 입력 스키마는 정확한 연산 이름을 검색해 확인합니다.
+
+`call`의 `--input FILE`에는 인자 JSON 파일을 지정합니다. 실행 도구가 표준 입력을 데이터로 전달할 수 있으면 `--input -`로 같은 JSON을 받을 수 있습니다. 두 방식 모두 UTF-8 JSON을 최대 128 KiB까지 받습니다. `--input -`는 표준 입력이 닫힐 때까지 읽고, 10초 동안 데이터가 오지 않으면 `stdin_timeout`으로 끝납니다. 동료 메시지와 커맨드 인자는 셸 소스에 삽입하지 않습니다.
+
+두레박 응답의 JSON과 종료 코드는 그대로 받고, 실행 도구에서 다음 판단에 필요한 필드만 추립니다. Git·검색은 경로와 출력 범위를 먼저 좁히고, 사람이 읽는 긴 빌드·테스트 출력에는 환경에서 허용한 RTK 필터를 사용할 수 있습니다. 동료에게는 요청 ID, 확인된 상태, 최신 revision 또는 검증 근거, 장애와 다음 조치를 우선 전달합니다. 호스트가 사용량 제한을 알리면 새 모델 호출을 멈추고, 로컬 CLI를 쓸 수 있는 경우 허용된 범위에서 인계 정보를 기록합니다. 재개 전에 요청 상태와 제어 알림을 확인합니다.
+
+CLI를 사용할 수 없는 세션에 허용된 MCP 연결이 이미 있다면, 호스트가 지원하는 Tool Search로 `durebak_*` 도구를 찾을 수 있습니다. 예를 들어 Claude Code는 지원하는 구성에서 필요한 MCP 도구 정의를 요청 시 불러옵니다. [Claude Code Tool Search](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search)
+
+동일한 생성 파일은 재사용합니다. 알려진 배포 원본과 바이트가 일치하는 `SKILL.md`와 `references/operations.md`는 갱신하고 경로를 `updated`에 표시합니다. 사용자 수정본이나 원본이 확인되지 않는 파일이 있으면 `skill_conflict`로 중단합니다. symlink 경로도 거부합니다.
 
 이 경로들은 [Codex 공식 스킬 문서](https://developers.openai.com/codex/skills/), [Claude Code 공식 스킬 문서](https://code.claude.com/docs/en/skills), [OpenCode 공식 스킬](https://opencode.ai/docs/skills/) 및 [커맨드 문서](https://opencode.ai/docs/commands/)에 근거합니다. 생성·프로토콜 검증과 실제 호스트의 skill discovery/모델 호출 검증은 구분합니다. 자동 native 깨우기·중복 없는 활성 세션 연결은 이 설치 기능의 검증 범위가 아닙니다.
 
 #### Git 마켓플레이스에서 설치
 
-Claude Code와 Codex용 플러그인은 같은 스킬과 작업별 도구 안내를 담습니다. 위 세션별 설정 절차에 따라 두레박 런타임을 준비하고 각 세션의 MCP 연결을 구성하세요.
+Claude Code와 Codex용 플러그인은 같은 스킬과 작업별 도구 안내를 담습니다. 두레박 런타임을 준비하고 각 세션에 별도로 발급한 credential을 지정하세요.
 
 - Claude Code 터미널에서 `claude plugin marketplace add ggujunhi247/durebak`에 이어 `claude plugin install durebak@durebak`을 실행합니다. 세션에서 `/durebak:durebak`으로 호출합니다. [Claude Code 마켓플레이스](https://code.claude.com/docs/en/plugin-marketplaces)
 - `codex plugin add`를 지원하는 Codex CLI에서 `codex plugin marketplace add ggujunhi247/durebak`에 이어 `codex plugin add durebak@durebak`을 실행합니다. 새 세션의 스킬 목록에서 Durebak을 선택합니다. [Codex 마켓플레이스](https://developers.openai.com/plugins/build/plugins#how-local-marketplaces-work)

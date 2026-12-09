@@ -96,4 +96,4 @@ npm run lab
 
 ### 협업 스킬
 
-`npx --yes durebak@alpha skills --harness all --workspace PROJECT`로 Codex·Claude Code·OpenCode용 협업 스킬을 설치합니다. Claude Code와 Codex는 Git 마켓플레이스에서도 같은 스킬을 설치할 수 있습니다. 각 세션은 별도로 발급한 자격 증명으로 MCP를 연결합니다. [스킬 설치와 호출 방법](docs/USAGE.md#협업-스킬과-커맨드)
+`npx --yes durebak@alpha skills --harness all --workspace PROJECT`로 Codex·Claude Code·OpenCode용 협업 스킬을 설치합니다. 각 세션은 별도로 발급한 자격 증명으로 `durebak call`을 사용합니다. MCP 연결도 선택할 수 있습니다. Claude Code와 Codex는 Git 마켓플레이스에서도 같은 스킬을 설치할 수 있습니다. [스킬 설치와 호출 방법](docs/USAGE.md#협업-스킬과-커맨드)

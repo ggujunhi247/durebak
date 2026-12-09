@@ -14,6 +14,23 @@ test('collaboration status separates observed contact from host health and keeps
 test('dashboard is bounded and explicitly provides next-page cursors',t=>{
  const {store,a,b}=fixture(t);for(let i=0;i<23;i++)store.register('w',`s${i}`,'other');for(let i=0;i<11;i++)store.requestCreate(a,{to:b.id,body:'q',key:`q${i}`});const view=store.collaborationStatus(a,'epoch');assert.equal(view.sessions.items.length,20);assert.equal(view.sessions.has_more,true);assert.equal(view.requests.items.length,10);assert.equal(view.requests.has_more,true);assert.ok(Buffer.byteLength(JSON.stringify(view))<16384);const next=store.collaborationStatus(a,'epoch',{sessionAfter:view.sessions.next,requestAfter:view.requests.next});assert.equal(next.requests.items.length,1);assert.ok(next.sessions.items.length>0);
 });
+test('dashboard shows observed activity separately from MCP bridge contact',t=>{
+ const {store,a,b,c,advance}=fixture(t);
+ store.activityTouch(a);
+ const peerActivity=advance(1000);
+ store.activityTouch(b);
+ const view=store.collaborationStatus(a,'epoch');
+ const peer=view.sessions.items.find(s=>s.id===b.id)!;
+ assert.equal(peer.last_activity_at,peerActivity);
+ assert.equal(peer.last_contact_at,null);
+ assert.equal(view.sessions.items.find(s=>s.id===c.id)?.last_activity_at,null);
+ const rendered=renderCollaborationStatus(view);
+ assert.match(rendered,/self bridge=unknown .*last activity=1970-01-01T00:01:40.000Z/);
+ assert.ok(rendered.split('\n').some(line=>line.startsWith(b.id)&&line.includes('bridge=unknown')&&line.includes('last activity=1970-01-01T00:01:41.000Z')));
+ assert.ok(rendered.split('\n').some(line=>line.startsWith(c.id)&&line.includes('last activity=unknown')));
+ delete peer.last_activity_at;
+ assert.ok(renderCollaborationStatus(view).split('\n').some(line=>line.startsWith(b.id)&&line.includes('last activity=unknown')));
+});
 test('terminal dashboard safely renders malicious aliases and does not turn peer text into terminal controls',t=>{
  const {store,a}=fixture(t);store.register('w','evil\x1b[2J\n\u202etext','other');const rendered=renderCollaborationStatus(store.collaborationStatus(a,'epoch'));assert.ok(!rendered.includes('\x1b'));assert.ok(!rendered.includes('\u202e'));assert.ok(rendered.includes('\\u001b'));assert.ok(rendered.includes('cooperative'));assert.ok(rendered.includes('host=unknown'));assert.ok(rendered.includes('auto_wake=false'));
 });

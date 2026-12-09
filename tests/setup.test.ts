@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync,writeFileSync,readFileSync,statSync,realpathSync} fro
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startRuntime} from '../src/runtime.js';
-import {adminCall} from '../src/client.js';
+import {adminCall,sessionCall} from '../src/client.js';
 import {createSetup} from '../src/setup.js';
 import {doctor} from '../src/doctor.js';
 
@@ -38,6 +38,46 @@ test('doctor distinguishes missing credentials and stopped daemon',async t=>{
  const registered:any=await adminCall(join(root,'data'),'/v1/register',{workspace:'w',alias:'a',provider:'other'});
  const file=join(root,'session.json');writeFileSync(file,JSON.stringify({data_dir:join(root,'data'),...registered}),{mode:0o600});
  await runtime.close();assert.equal((await doctor(file)).code,'daemon_unavailable');
+ await assert.rejects(sessionCall(file,'runtime_info',{}),{message:'daemon_unavailable'});
+});
+
+test('a lost write response requires reconciliation and the same key recovers the committed request',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'durebak-lost-response-'));
+ const data=join(root,'data'),runtime=await startRuntime(data);
+ t.after(async()=>{await runtime.close();rmSync(root,{recursive:true,force:true});});
+ const a=await adminCall(data,'/v1/register',{workspace:'w',alias:'a',provider:'codex'}) as {session:{id:string};token:string};
+ const b=await adminCall(data,'/v1/register',{workspace:'w',alias:'b',provider:'claude'}) as {session:{id:string}};
+ const file=join(root,'session.json');
+ writeFileSync(file,JSON.stringify({data_dir:data,...a}),{mode:0o600});
+ const send={to:b.session.id,body:'Synthetic request',key:'lost-response'};
+ const realFetch=globalThis.fetch;
+ let committedId:string|undefined;
+ let transportError:Error|undefined;
+ const fetchMock=t.mock.method(globalThis,'fetch',async(...args:Parameters<typeof fetch>)=>{
+  if(transportError)throw transportError;
+  const response=await realFetch(...args);
+  if(committedId)return response;
+  committedId=(await response.json() as {id:string}).id;
+  return new Response('{"id":');
+ });
+ await assert.rejects(sessionCall(file,'request_create',send),{message:'response_uncertain'});
+ assert.ok(committedId);
+ const recovered=await sessionCall(file,'request_get',{id:committedId}) as {id:string};
+ const retry=await sessionCall(file,'request_create',send) as {id:string};
+ assert.equal(recovered.id,committedId);
+ assert.equal(retry.id,committedId);
+ await assert.rejects(sessionCall(file,'request_create',{...send,body:'Changed'}),{message:'idempotency_conflict'});
+ transportError=new DOMException('timed out','TimeoutError');
+ const diagnosis=await doctor(file);
+ assert.equal(diagnosis.code,'response_uncertain');
+ assert.match(diagnosis.checks.find(x=>x.name==='runtime')!.action,/re-read/i);
+ transportError=new TypeError('fetch failed',{cause:Object.assign(new Error('refused'),{code:'ECONNREFUSED'})});
+ assert.equal((await doctor(file)).code,'daemon_unavailable');
+ // A non-OK status is a definite rejection even when its body is unreadable.
+ for(const body of ['<html>bad gateway</html>','{"unexpected":true}']){
+  fetchMock.mock.mockImplementation(async()=>new Response(body,{status:502}));
+  await assert.rejects(sessionCall(file,'request_create',send),{message:'invalid_response'});
+ }
 });
 
 test('doctor rejects mismatched protocol, schema, identity and version without leaking tokens',async t=>{
@@ -66,8 +106,17 @@ test('doctor preserves legacy codes and adds non-sensitive actionable checks',as
  const missing=await doctor(join(root,'missing'));assert.equal(missing.code,'credential_unavailable');assert(missing.checks.some(x=>x.name==='credential'&&x.status==='fail'&&x.action.length>0));
  const a:any=await adminCall(data,'/v1/register',{workspace:'w',alias:'a',provider:'codex'});const file=join(root,'session');writeFileSync(file,JSON.stringify({data_dir:data,...a}),{mode:0o600});
  const {request}=await import('../src/client.js');const {randomUUID}=await import('node:crypto');const call=async(operation:string,args:unknown={})=>await request(data,a.token,'/v1/session',{operation,args}) as any;
- const info=await call('runtime_info');await call('bridge_touch',{instance:randomUUID(),epoch:info.daemon_epoch});await call('session_state',{state:'paused'});
+ const cliOnly=await doctor(file);
+ assert.equal(cliOnly.ok,true);
+ assert.equal(cliOnly.health?.bridge.state,'unknown');
+ assert.match(cliOnly.checks.find(x=>x.name==='bridge')!.action,/durebak call.*only if you use MCP/);
+ const info=await call('runtime_info'),instance=randomUUID();await call('bridge_touch',{instance,epoch:info.daemon_epoch});await call('session_state',{state:'paused'});
  const ready=await doctor(file);assert.equal(ready.code,'ready');assert.equal(ready.ok,true);assert.equal(ready.health?.bridge.state,'fresh');assert.equal(ready.health?.availability,'paused');assert.equal(ready.health?.readiness,'unknown');assert.equal(ready.health?.auto_wake,false);assert(ready.checks.some(x=>x.name==='bridge'&&x.status==='pass'));assert(ready.checks.every(x=>x.action&&x.reason_code));
  assert(!JSON.stringify(ready).includes(root));assert(!JSON.stringify(ready).includes(a.token));
+ await call('bridge_close',{instance,epoch:info.daemon_epoch});
+ const closed=await doctor(file);
+ assert.equal(closed.ok,true);
+ assert.equal(closed.health?.bridge.state,'offline');
+ assert.match(closed.checks.find(x=>x.name==='bridge')!.action,/durebak call.*only if you use MCP/);
  await adminCall(data,'/v1/revoke',{id:a.session.id});const revoked=await doctor(file);assert.equal(revoked.code,'unauthorized');assert.equal(revoked.ok,false);assert.equal(revoked.health,undefined);
 });

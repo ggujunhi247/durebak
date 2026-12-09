@@ -7,7 +7,7 @@
 | 영역 | 동작과 한계 |
 |---|---|
 | 런타임 | 데이터 디렉터리당 foreground daemon 하나, 127.0.0.1 임의 포트, HTTP JSON 인증 |
-| 참여 | 사용자 CLI 등록, 고정 credential MCP bridge; provider 표시는 실제 호스트 검증이 아님 |
+| 참여 | 세션별 credential로 `durebak call` 또는 선택적 MCP bridge 사용. `durebak tools`는 설치본의 연산 이름·설명·입력 스키마를 로컬에서 조회. 실제 호스트 검증은 별도 |
 | 인증 | admin/session 분리, token hash 저장, 회수, Origin/Host 검사 |
 | 격리 | canonical workspace 경로 hash; 세션 workspace는 서버가 credential에서 결정 |
 | 메시지 | 정책 기반 durable queue, request/reply, 보낸이·받는이만 본문 조회, idempotency conflict, pending 100개 backpressure |

@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { startRuntime } from '../src/runtime.js';
+import { receiveReady } from './fixtures/receive-ready.js';
 const exec = promisify(execFile);
 const cli = resolve('src/cli.ts');
 
@@ -44,13 +45,12 @@ test('two independent MCP processes exchange a request and result through CLI-is
     return JSON.parse((result.content as {text:string}[])[0]!.text);
   };
   const sent = await call(builder, 'send', { to:b.session.id, body:'Please review', key:'request' });
-  await new Promise(resolve=>setTimeout(resolve,5100));
-  const inbox = await call(reviewer, 'receive', {});
-  assert.equal(inbox.items[0].id, sent.id);
-  await call(reviewer, 'ack', { id:sent.id, receipt:inbox.items[0].receipt });
+  const [request] = await receiveReady(()=>call(reviewer, 'receive', {}),1);
+  assert.equal(request?.id, sent.id);
+  await call(reviewer, 'ack', { id:sent.id, receipt:request!.receipt });
   await call(reviewer, 'send', { to:a.session.id, body:'Found an edge case', key:'reply', replyTo:sent.id });
-  await new Promise(resolve=>setTimeout(resolve,5100));
-  assert.equal((await call(builder, 'receive', {})).items[0].body, 'Found an edge case');
+  const [reply] = await receiveReady(()=>call(builder, 'receive', {}),1);
+  assert.equal(reply?.body, 'Found an edge case');
   const task = await call(builder, 'task_create', { title:'Fix edge case', criteria:'Regression passes', key:'task' });
   const claimed = await call(reviewer, 'task_claim', { id:task.id, version:task.version });
   const artifact = await call(reviewer, 'artifact_put', { content:'Test result: passed' });
