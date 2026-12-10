@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.29 — 2026-12-10
 
 - Make the CLI the primary transport: add `durebak tools QUERY` / `durebak tools --list` for operation discovery and `--input -` for JSON on stdin (fails with `stdin_timeout` after 10 s without data).
 - Add the read-only `recovery_status` operation to preview saved checkpoints, pending deliveries, unacknowledged controls and request expiry.
