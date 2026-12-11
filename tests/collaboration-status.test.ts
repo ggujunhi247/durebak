@@ -4,7 +4,15 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {Store} from '../src/store.js';
-import {renderCollaborationStatus} from '../src/collaboration-status.js';
+import {renderCollaborationStatus,terminalJson} from '../src/collaboration-status.js';
+
+test('terminal JSON escapes bidi and C1 controls without changing the value',()=>{
+ const value={body:'ok\u202etxt.exe\u009b31m\u2066x\u2069',plain:'한글 text'};
+ const text=terminalJson(value);
+ assert.doesNotMatch(text,/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/);
+ assert.match(text,/\\u202e/);
+ assert.deepEqual(JSON.parse(text),value);
+});
 function fixture(t:test.TestContext){const dir=mkdtempSync(join(tmpdir(),'durebak-dashboard-'));let now=100000;const store=new Store(dir,{now:()=>now});t.after(()=>{store.close();rmSync(dir,{recursive:true,force:true});});const a=store.register('w','a','codex').session,b=store.register('w','b','claude').session,c=store.register('w','c','opencode').session,d=store.register('other','d','codex').session;return {store,a,b,c,d,advance:(ms:number)=>now+=ms};}
 test('collaboration status separates observed contact from host health and keeps requests participant-only',t=>{
  const {store,a,b,c,d}=fixture(t);store.requestCreate(a,{to:b.id,body:'private question',key:'q',task:{title:'private title',criteria:'private criteria'}});store.setSessionState(b,'paused');

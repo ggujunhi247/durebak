@@ -1,10 +1,12 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { z } from 'zod';
 
 export class DomainError extends Error {
   constructor(public readonly code: string) { super(code); }
 }
 export function fail(code: string): never { throw new DomainError(code); }
+// Proof that a listener holds the daemon's private connection key, checked before any bearer token is sent.
+export const helloProof = (key: string, nonce: string) => createHmac('sha256', Buffer.from(key, 'hex')).update(`durebak-hello-v1:${nonce}`).digest('hex');
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const id = z.string().min(1).max(200);
 export const short = z.string().min(1).max(200);

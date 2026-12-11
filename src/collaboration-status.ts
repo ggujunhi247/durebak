@@ -5,7 +5,8 @@ export interface CollaborationStatus {
  requests:{items:{id:string;state:string;version:number;creator:string;recipient:string;deadline_at:number;task_state:string|null;task_version:number|null;execution?:string;execution_source?:'mock_managed_ledger'|null;verification:string;review?:string;deployment?:string;needs_attention:boolean}[];next:string;has_more:boolean};
 }
 // JSON quoting preserves label boundaries. Escape bidi controls explicitly too.
-function label(value:string){return JSON.stringify(value).replace(/[\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,c=>`\\u${c.charCodeAt(0).toString(16).padStart(4,'0')}`);}
+export function terminalJson(value:unknown){return JSON.stringify(value).replace(/[\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,c=>`\\u${c.charCodeAt(0).toString(16).padStart(4,'0')}`);}
+const label=(value:string)=>terminalJson(value);
 function evidenceStatus(value:unknown){return typeof value==='string'&&value.length&&!/[^a-z0-9_]/.test(value)?value:'unknown';}
 function activityTime(value:number|null|undefined){
  const time=new Date(typeof value==='number'?value:NaN);

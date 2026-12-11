@@ -1,7 +1,8 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { DomainError, fail } from './domain.js';
+import { DomainError, fail, helloProof } from './domain.js';
 import type { Operation } from './runtime.js';
 
 export { dataDirectory } from './paths.js';
@@ -19,13 +20,16 @@ export async function request(directory: string, token: string, path: string, pa
   let descriptor: unknown;
   try { descriptor = privateJson(join(directory, 'connection.json')); }
   catch (error) { if (hasErrorCode(error,'ENOENT')) fail('daemon_unavailable'); throw error; }
-  const connection = z.object({ url: z.string(), instance: z.string() }).parse(descriptor);
+  const connection = z.object({ url: z.string(), instance: z.string(), key: z.string().regex(/^[a-f0-9]{64}$/).optional() }).parse(descriptor);
   const url = new URL(connection.url);
   if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password || url.pathname !== '/' || url.search || url.hash) fail('unsafe_endpoint');
   const text = JSON.stringify(payload);
   if (Buffer.byteLength(text) > 131072) fail('request_too_large');
+  const timeoutMs = options?.timeoutMs ?? 15000;
+  // ponytail: descriptors from daemons before alpha.30 have no key and skip the check until that daemon restarts.
+  if (connection.key) await verifyServer(url, connection.key, timeoutMs);
   try {
-    const response = await fetch(new URL(path, url), { method:'POST', headers:{ authorization:`Bearer ${token}`, 'content-type':'application/json' }, body:text, redirect:'error', signal:AbortSignal.timeout(options?.timeoutMs ?? 15000) });
+    const response = await fetch(new URL(path, url), { method:'POST', headers:{ authorization:`Bearer ${token}`, 'content-type':'application/json' }, body:text, redirect:'error', signal:AbortSignal.timeout(timeoutMs) });
     // A non-OK status means the runtime rolled back, so an unreadable error body is a definite failure, not an uncertain write.
     if (!response.ok) {
       let body: unknown;
@@ -39,6 +43,17 @@ export async function request(directory: string, token: string, path: string, pa
     if (error instanceof Error && hasErrorCode(error.cause,'ECONNREFUSED')) fail('daemon_unavailable');
     fail('response_uncertain');
   }
+}
+// A stale connection.json can point at a port another local user now listens on.
+// Nothing secret is sent until the listener proves it holds this daemon's key; failing here means no write was attempted.
+async function verifyServer(url: URL, key: string, timeoutMs: number) {
+  const nonce = randomBytes(32).toString('hex');
+  try {
+    const response = await fetch(new URL('/v1/hello', url), { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ nonce }), redirect:'error', signal:AbortSignal.timeout(timeoutMs) });
+    const { proof } = z.object({ proof: z.string().regex(/^[a-f0-9]{64}$/) }).parse(await readJson(response));
+    if (response.ok && timingSafeEqual(Buffer.from(proof, 'hex'), Buffer.from(helloProof(key, nonce), 'hex'))) return;
+  } catch { /* fall through: unreachable or not our daemon */ }
+  fail('daemon_unavailable');
 }
 async function readJson(response: Response): Promise<unknown> {
     let resultText = '';

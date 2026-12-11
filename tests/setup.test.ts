@@ -54,6 +54,8 @@ test('a lost write response requires reconciliation and the same key recovers th
  let committedId:string|undefined;
  let transportError:Error|undefined;
  const fetchMock=t.mock.method(globalThis,'fetch',async(...args:Parameters<typeof fetch>)=>{
+  // The server identity check is not the call under test.
+  if(String(args[0]).endsWith('/v1/hello'))return realFetch(...args);
   if(transportError)throw transportError;
   const response=await realFetch(...args);
   if(committedId)return response;
@@ -75,9 +77,32 @@ test('a lost write response requires reconciliation and the same key recovers th
  assert.equal((await doctor(file)).code,'daemon_unavailable');
  // A non-OK status is a definite rejection even when its body is unreadable.
  for(const body of ['<html>bad gateway</html>','{"unexpected":true}']){
-  fetchMock.mock.mockImplementation(async()=>new Response(body,{status:502}));
+  fetchMock.mock.mockImplementation(async(...args:Parameters<typeof fetch>)=>String(args[0]).endsWith('/v1/hello')?realFetch(...args):new Response(body,{status:502}));
   await assert.rejects(sessionCall(file,'request_create',send),{message:'invalid_response'});
  }
+});
+
+test('a stale connection descriptor never sends a bearer token to an impostor listener',async t=>{
+ const {createServer}=await import('node:http');
+ const root=mkdtempSync(join(tmpdir(),'durebak-impostor-'));
+ const data=join(root,'data'),runtime=await startRuntime(data);
+ const seen:{url:string|undefined;authorization:string|undefined}[]=[];
+ const impostor=createServer((req,res)=>{seen.push({url:req.url,authorization:req.headers.authorization});res.setHeader('Content-Type','application/json');res.end(JSON.stringify({proof:'0'.repeat(64)}));});
+ await new Promise<void>(resolve=>impostor.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{await runtime.close();await new Promise<void>(resolve=>impostor.close(()=>resolve()));rmSync(root,{recursive:true,force:true});});
+ const a=await adminCall(data,'/v1/register',{workspace:'w',alias:'a',provider:'codex'}) as {token:string};
+ const file=join(root,'session.json');writeFileSync(file,JSON.stringify({data_dir:data,...a}),{mode:0o600});
+ assert.ok(await sessionCall(file,'runtime_info',{}));
+ // Simulate a crashed daemon whose port another local user now holds.
+ const descriptor=join(data,'connection.json');
+ const real=JSON.parse(readFileSync(descriptor,'utf8'));
+ const address=impostor.address();assert.ok(address&&typeof address!=='string');
+ writeFileSync(descriptor,JSON.stringify({...real,url:`http://127.0.0.1:${address.port}`}));
+ await assert.rejects(sessionCall(file,'runtime_info',{}),{message:'daemon_unavailable'});
+ await assert.rejects(adminCall(data,'/v1/register',{workspace:'w',alias:'b',provider:'codex'}),{message:'daemon_unavailable'});
+ assert.ok(seen.length>0);
+ assert.ok(seen.every(request=>request.url==='/v1/hello'&&request.authorization===undefined));
+ writeFileSync(descriptor,JSON.stringify(real));
 });
 
 test('doctor rejects mismatched protocol, schema, identity and version without leaking tokens',async t=>{

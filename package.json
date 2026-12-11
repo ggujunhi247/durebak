@@ -12,6 +12,7 @@
   },
   "files": [
     "dist/",
+    "npm-shrinkwrap.json",
     "README.md",
     "SECURITY.md",
     "docs/USAGE.md"

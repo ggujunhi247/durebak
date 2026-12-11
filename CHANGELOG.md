@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Security: clients now check that the listener on the recorded port is this daemon (HMAC challenge with a private key in `connection.json`) before sending a session or admin token, so a stale descriptor after a crash cannot leak tokens to another local user's listener.
+- Security: ship `npm-shrinkwrap.json` in the package so signed automatic updates (and npm installs) pin every dependency version and integrity hash, not only the durebak tarball.
+- Escape bidi and C1 control characters in CLI JSON output, as the dashboard already does.
+
 ## 0.1.0-alpha.29 — 2026-12-10
 
 - Make the CLI the primary transport: add `durebak tools QUERY` / `durebak tools --list` for operation discovery and `--input -` for JSON on stdin (fails with `stdin_timeout` after 10 s without data).
