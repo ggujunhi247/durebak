@@ -7,7 +7,7 @@ import { writeFileSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { Store } from './store.js';
-import { DomainError, fail, sendSchema, taskSchema, type Session } from './domain.js';
+import { DomainError, fail, helloProof, sendSchema, taskSchema, type Session } from './domain.js';
 import {assertNoPendingNpmUpdate} from './update-installation.js';
 import {acquireRuntimeMaintenance} from './update-inventory.js';
 import {managedBindSchema,managedPolicySchema,managedRenewSchema} from './managed-control.js';
@@ -177,14 +177,21 @@ async function openRuntime(directory:string) {
   let store: Store;
   try { store = new Store(directory); } catch (error) { unlinkSync(lockPath); throw error; }
   const adminToken = randomBytes(32).toString('hex');
+  // Clients prove the listener is this daemon before sending a bearer token (see client.ts verifyServer).
+  const serverKey = randomBytes(32).toString('hex');
   let url = '';
   const server = createServer(async (req, res) => {
     try {
       if (req.headers.origin || req.headers.host !== new URL(url).host) { respond(res, 403, { error: 'origin_or_host_rejected' }); return; }
-      if (req.method !== 'POST' || !['/v1/register', '/v1/revoke', '/v1/managed', '/v1/session'].includes(req.url ?? '')) { respond(res, 404, { error: 'not_found' }); return; }
+      if (req.method !== 'POST' || !['/v1/hello', '/v1/register', '/v1/revoke', '/v1/managed', '/v1/session'].includes(req.url ?? '')) { respond(res, 404, { error: 'not_found' }); return; }
       // Reject declared oversized input before parsing/authentication.
       if (Number(req.headers['content-length'] ?? 0) > 131072) { respond(res, 413, { error: 'request_too_large' }); return; }
       if (req.headers['content-type'] !== 'application/json') { respond(res, 415, { error: 'json_required' }); return; }
+      if (req.url === '/v1/hello') {
+        const { nonce } = z.object({ nonce: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(await readBody(req));
+        respond(res, 200, { proof: helloProof(serverKey, nonce) });
+        return;
+      }
       const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] ?? '';
       if (req.url === '/v1/register' || req.url === '/v1/revoke' || req.url === '/v1/managed') {
         if (!equal(token, adminToken)) { respond(res, 401, { error: 'unauthorized' }); return; }
@@ -222,7 +229,7 @@ async function openRuntime(directory:string) {
     if (!address || typeof address === 'string') fail('listen_failed');
     url = `http://127.0.0.1:${address.port}`;
     writeFileSync(join(directory, 'admin.json'), JSON.stringify({ token: adminToken }), { mode: 0o600 });
-    writeFileSync(join(directory, 'connection.json'), JSON.stringify({ url, instance }), { mode: 0o600 });
+    writeFileSync(join(directory, 'connection.json'), JSON.stringify({ url, instance, key: serverKey }), { mode: 0o600 });
   } catch (error) { server.close(); store.close(); unlinkSync(lockPath); throw error; }
   let closed = false;
   const expiryTimer=setInterval(()=>{try{store.expireRequests();}catch{/* Queries still report storage errors; never submit a host turn here. */}},1000);

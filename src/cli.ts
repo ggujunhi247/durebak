@@ -17,7 +17,7 @@ import { credential, adminCall, dataDirectory, sessionCall } from './client.js';
 import { DomainError, fail, hash } from './domain.js';
 import { startRuntime, operations, type Operation } from './runtime.js';
 import { serveMcp, toolDescriptions } from './mcp.js';
-import {renderCollaborationStatus,type CollaborationStatus} from './collaboration-status.js';
+import {renderCollaborationStatus,terminalJson,type CollaborationStatus} from './collaboration-status.js';
 import { exportRecord } from './records.js';
 import { storagePaths, managedCredentialPath, managedRecordPath } from './paths.js';
 
@@ -51,7 +51,8 @@ Register/export without --out use private credentials/ and records/ below the se
 Session credential files are private. Keep them outside your repository.
 No provider auto-wake or managed execution in this alpha.
 `;
-const output = (value:unknown) => process.stdout.write(JSON.stringify(value)+'\n');
+// Peer text reaches the terminal here; escape bidi and C1 controls like the dashboard does.
+const output = (value:unknown) => process.stdout.write(terminalJson(value)+'\n');
 function required(value: string | undefined, name: string) { if (!value) fail(`missing_${name}`); return value; }
 
 const inputLimit = 131072;
