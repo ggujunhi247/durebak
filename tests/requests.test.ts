@@ -238,3 +238,24 @@ test('request metadata rejects an encoded workspace too large for a bounded resp
  assert.throws(()=>store.requestCreate(a,{to:b.id,body:'q',key:'q'}),/request_scope_too_large/);
  assert.equal(store.requestList(a).items.length,0);
 });
+test('a follow-up waits for its question even when the question has a longer delay',t=>{
+ const {store,a,b,advance}=fixture(t),q=store.requestCreate(a,{to:b.id,body:'question',key:'q',priority:'low'});
+ const note=store.requestMessage(a,{id:q.id,version:1,kind:'note',body:'clarification',key:'n'});
+ advance(5000);assert.equal(store.receive(b).items.length,0);
+ assert.equal(store.queueStatus(b).retry_after_ms,25000);assert.equal(store.messageStatus(a,note.id).reason,'waiting_question');
+ advance(25000);assert.deepEqual(store.receive(b).items.map(m=>m.id),[q.message_id]);
+ assert.equal(store.queueStatus(b).retry_after_ms,0);assert.deepEqual(store.receive(b).items.map(m=>m.id),[note.id]);
+});
+test('a full conversation still has room for the largest final result',t=>{
+ const {store,a,b,advance}=fixture(t),q=store.requestCreate(a,{to:b.id,body:'q',key:'q'});advance(5000);store.receive(b);store.requestTransition(b,q.id,1,'accepted');
+ const full='x'.repeat(65536),note=(key:string,body:string)=>store.requestMessage(b,{id:q.id,version:2,kind:'note',body,key});
+ for(let i=0;i<14;i++)note(`n${i}`,full);note('last',full.slice(1));
+ assert.throws(()=>note('over','x'),/conversation_capacity_exceeded/);
+ store.requestMessage(b,{id:q.id,version:2,kind:'result',body:full,key:'result'});assert.equal(store.requestGet(a,q.id).state,'completed');
+});
+test('a follow-up is never delivered when its question expired undelivered',t=>{
+ const {store,a,b,advance}=fixture(t),q=store.requestCreate(a,{to:b.id,body:'question',key:'q',ttlMs:6000});
+ const note=store.requestMessage(a,{id:q.id,version:1,kind:'note',body:'clarification',key:'n'});
+ advance(7000);assert.equal(store.receive(b).items.length,0);assert.equal(store.queueStatus(b).retry_after_ms,null);
+ advance(600000);assert.equal(store.receive(b).items.length,0);assert.equal(store.messageStatus(a,note.id).status,'expired');
+});

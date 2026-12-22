@@ -23,6 +23,10 @@ export { privateDirectory } from './database.js';
 export { range } from './content.js';
 export { queuePolicy } from './queue-policy.js';
 
+// A follow-up is useless before its question: the recipient can neither accept nor answer yet.
+// If the question expires undelivered, follow-ups stay held until the request deadline expires them.
+const awaitsQuestion="EXISTS (SELECT 1 FROM request_messages rm JOIN requests q ON q.id=rm.request_id JOIN messages first ON first.id=q.message_id WHERE rm.message_id=messages.id AND first.id<>messages.id AND first.delivered_at IS NULL)";
+
 export class Store {
   private readonly db: DatabaseSync;
   private closed = false;
@@ -183,7 +187,7 @@ export class Store {
   private summary(actor: Session, now: number) {
     const state=this.availability(actor);
     const counts=Object.fromEntries(this.all<{status:string;n:number}>('SELECT status,count(*) n FROM messages WHERE recipient=? GROUP BY status',actor.id).map(r=>[r.status,r.n]));
-    const pending=this.all<Pick<QueuedMessage,'status'|'priority'|'attempts'|'due_at'|'lease_until'|'expires_at'>>("SELECT status,priority,attempts,due_at,lease_until,expires_at FROM messages WHERE recipient=? AND status IN ('queued','in_flight')",actor.id)
+    const pending=this.all<Pick<QueuedMessage,'status'|'priority'|'attempts'|'due_at'|'lease_until'|'expires_at'>>(`SELECT status,priority,attempts,due_at,lease_until,expires_at FROM messages WHERE recipient=? AND status IN ('queued','in_flight') AND NOT ${awaitsQuestion}`,actor.id)
       .filter(r=>canDeliver(state,r.priority));
     const times=state==='paused'?[]:pending.filter(r=>r.status==='queued'||r.attempts<queuePolicy.max_attempts).flatMap(r=>{const due=r.status==='queued'?r.due_at:r.lease_until!+retryDelay(r.attempts);return r.expires_at===null||due<r.expires_at?[due]:[];});
     return {state,counts,policy:queuePolicy,retry_after_ms:times.length?Math.max(0,Math.min(...times)-now):null};
@@ -195,7 +199,7 @@ export class Store {
       if(!row)fail('not_found');this.maintain(row.recipient,this.clock.now());
       const current=this.one<QueuedMessage>('SELECT * FROM messages WHERE id=?',messageId)!;
       const state=this.one<{availability:string}>('SELECT availability FROM sessions WHERE id=?',current.recipient)!.availability;
-      const reason=current.status!=='queued'?current.status:state==='paused'?'recipient_paused':state==='busy'&&current.priority!=='urgent'?'recipient_busy':current.due_at>this.clock.now()?'waiting_delay':'ready';
+      const reason=current.status!=='queued'?current.status:state==='paused'?'recipient_paused':state==='busy'&&current.priority!=='urgent'?'recipient_busy':current.due_at>this.clock.now()?'waiting_delay':this.one(`SELECT 1 FROM messages WHERE id=? AND ${awaitsQuestion}`,messageId)?'waiting_question':'ready';
       return {id:current.id,status:current.status,priority:current.priority,due_at:current.due_at,expires_at:current.expires_at,attempts:current.attempts,reason};
     });
   }
@@ -203,7 +207,7 @@ export class Store {
     z.number().int().min(1).max(10).parse(limit);
     return this.transaction(()=>{
       const now=this.clock.now();this.maintain(actor.id,now);const state=this.availability(actor);
-      const rows=this.all<QueuedMessage>("SELECT * FROM messages WHERE recipient=? AND status='queued' AND due_at<=? AND NOT EXISTS (SELECT 1 FROM work_reservations wr WHERE wr.message_id=messages.id)",actor.id,now)
+      const rows=this.all<QueuedMessage>(`SELECT * FROM messages WHERE recipient=? AND status='queued' AND due_at<=? AND NOT EXISTS (SELECT 1 FROM work_reservations wr WHERE wr.message_id=messages.id) AND NOT ${awaitsQuestion}`,actor.id,now)
         .filter(r=>canDeliver(state,r.priority));
       rows.sort((a,b)=>deliveryRank(b,now)-deliveryRank(a,now)||a.seq-b.seq);
       const starving=rows.filter(r=>r.priority!=='urgent'&&now-r.due_at>=queuePolicy.starvation_ms).sort((a,b)=>a.due_at-b.due_at||a.seq-b.seq)[0];

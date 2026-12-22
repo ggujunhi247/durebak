@@ -92,3 +92,22 @@ test('revision admission reserves capacity for final result and later notes cann
  assert.throws(()=>store.requestMessage(b,{id:q.id,version:2,kind:'note',body:'more',uploads:[extra.id],key:'overflow-note'}),/attachment_capacity_exceeded/);
  assert.ok(latest);store.requestMessage(b,{id:q.id,version:2,expectedTaskVersion:17,hash:latest.hash,kind:'result',body:'done',key:'result'});assert.equal(store.requestGet(a,q.id).state,'completed');
 });
+test('a revision whose request closed before delivery stops blocking its creator without leaking',t=>{
+ const {store,a,b,q,advance}=fixture(t),u=store.attachmentPut(b,{name:'secret-name',content:'late work',key:'u'}),r=store.requestRevision(b,{id:q.id,version:2,expectedTaskVersion:2,uploadId:u.id,key:'r'});
+ assert.equal(store.requestRevisions(a,q.id).waiting_delivery,true);
+ store.requestTransition(a,q.id,2,'cancelled',{expectedTaskVersion:3});advance(5000);assert.equal(store.receive(a).items.length,0);
+ const page=store.requestRevisions(a,q.id);assert.equal(page.waiting_delivery,false);assert.equal(page.has_more,false);assert.equal(page.next,r.cursor);
+ assert.deepEqual(JSON.parse(JSON.stringify(page.items)),[{cursor:r.cursor,status:'undeliverable',redacted:true}]);
+ const verification=store.requestVerification(a,q.id);assert.equal(verification.status,'undeliverable');assert.equal(verification.needs_attention,false);
+ assert.equal(store.requestReviewStatus(a,q.id).status,'undeliverable');
+ const bundle=store.requestBundle(a,q.id);assert.notEqual(bundle.next_action,'receive_at_safe_point');assert.ok(!JSON.stringify(bundle).includes(r.hash));
+ assert.equal(store.requestRevisions(b,q.id).items[0]?.id,r.id);
+});
+test('a revision-backed result accepts ten caller uploads plus the automatic revision',t=>{
+ const {store,a,b,q,advance}=fixture(t),u=store.attachmentPut(b,{name:'result',content:'result',key:'u'}),r=store.requestRevision(b,{id:q.id,version:2,expectedTaskVersion:2,uploadId:u.id,key:'r'});
+ const uploads=Array.from({length:10},(_,i)=>store.attachmentPut(b,{name:`extra${i}`,content:`extra ${i}`,key:`x${i}`}).id),input={id:q.id,version:2,expectedTaskVersion:3,hash:r.hash,kind:'result' as const,body:'done',key:'done'};
+ assert.throws(()=>store.requestMessage(b,{...input,uploads:[uploads[0]!,uploads[0]!]}),/duplicate_attachment/);
+ store.requestMessage(b,{...input,uploads});advance(5000);store.receive(a);
+ // One handle from the revision notice, ten from the caller, one revision link on the result.
+ assert.equal(store.requestAttachments(a,q.id,0,20).items.length,12);
+});
