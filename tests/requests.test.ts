@@ -253,3 +253,9 @@ test('a full conversation still has room for the largest final result',t=>{
  assert.throws(()=>note('over','x'),/conversation_capacity_exceeded/);
  store.requestMessage(b,{id:q.id,version:2,kind:'result',body:full,key:'result'});assert.equal(store.requestGet(a,q.id).state,'completed');
 });
+test('a follow-up is never delivered when its question expired undelivered',t=>{
+ const {store,a,b,advance}=fixture(t),q=store.requestCreate(a,{to:b.id,body:'question',key:'q',ttlMs:6000});
+ const note=store.requestMessage(a,{id:q.id,version:1,kind:'note',body:'clarification',key:'n'});
+ advance(7000);assert.equal(store.receive(b).items.length,0);assert.equal(store.queueStatus(b).retry_after_ms,null);
+ advance(600000);assert.equal(store.receive(b).items.length,0);assert.equal(store.messageStatus(a,note.id).status,'expired');
+});

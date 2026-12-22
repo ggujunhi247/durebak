@@ -69,7 +69,7 @@ test('register revokes the new session when its credential cannot be saved', asy
   const runtime=await startRuntime(data);
   t.after(async()=>{await runtime.close();rmSync(root,{recursive:true,force:true});});
   // A zero file-size limit lets the CLI create the credential file but not write it.
-  const attempt=exec('/bin/sh',['-c','ulimit -f 0; exec "$0" "$@"',process.execPath,resolve('dist/cli.js'),'register','--data-dir',data,'--workspace',root,'--alias','lost','--harness','codex','--out',out]);
+  const attempt=exec('/bin/sh',['-c','ulimit -f 0; exec "$0" "$@"',process.execPath,'--no-warnings',resolve('dist/cli.js'),'register','--data-dir',data,'--workspace',root,'--alias','lost','--harness','codex','--out',out]);
   await assert.rejects(attempt,(error:{stderr:string})=>{assert.deepEqual(JSON.parse(error.stderr),{error:'credential_write_failed'});return true;});
   assert.equal(existsSync(out),false);
   const file=join(root,'observer.json');

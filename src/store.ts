@@ -24,7 +24,8 @@ export { range } from './content.js';
 export { queuePolicy } from './queue-policy.js';
 
 // A follow-up is useless before its question: the recipient can neither accept nor answer yet.
-const awaitsQuestion="EXISTS (SELECT 1 FROM request_messages rm JOIN requests q ON q.id=rm.request_id JOIN messages first ON first.id=q.message_id WHERE rm.message_id=messages.id AND first.id<>messages.id AND first.delivered_at IS NULL AND first.status IN ('queued','in_flight'))";
+// If the question expires undelivered, follow-ups stay held until the request deadline expires them.
+const awaitsQuestion="EXISTS (SELECT 1 FROM request_messages rm JOIN requests q ON q.id=rm.request_id JOIN messages first ON first.id=q.message_id WHERE rm.message_id=messages.id AND first.id<>messages.id AND first.delivered_at IS NULL)";
 
 export class Store {
   private readonly db: DatabaseSync;

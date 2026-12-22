@@ -3,7 +3,7 @@ import { version, protocolVersion } from './version.js';
 import { schemaVersion } from './migrations.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { writeFileSync, readFileSync, unlinkSync } from 'node:fs';
+import { openSync, closeSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { Store } from './store.js';
@@ -188,8 +188,13 @@ async function openRuntime(directory:string,fence:string) {
   const lockPath = join(directory, 'runtime.lock');
   const instance = randomBytes(16).toString('hex');
   clearDeadMarker(lockPath, fence);
-  try { writeFileSync(lockPath, JSON.stringify({ pid: process.pid, instance, fence }), { flag: 'wx', mode: 0o600 }); }
+  let marker: number;
+  try { marker = openSync(lockPath, 'wx', 0o600); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') fail('runtime_locked'); throw error; }
+  // An empty marker (disk full) would look like an unknown owner and block every later start.
+  try { writeFileSync(marker, JSON.stringify({ pid: process.pid, instance, fence })); }
+  catch (error) { unlinkSync(lockPath); throw error; }
+  finally { closeSync(marker); }
   let store: Store;
   try { store = new Store(directory); } catch (error) { unlinkSync(lockPath); throw error; }
   const adminToken = randomBytes(32).toString('hex');
