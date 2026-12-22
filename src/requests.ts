@@ -32,6 +32,8 @@ export function expireRequestsWithinTransaction(db:DatabaseSync,now:number){
  }
  db.prepare("UPDATE messages SET status='expired',lease_until=NULL WHERE (status='queued' OR (status='in_flight' AND lease_until<=?)) AND id IN (SELECT rm.message_id FROM request_messages rm JOIN requests r ON r.id=rm.request_id WHERE r.state IN ('cancelled','timed_out','rejected','failed'))").run(now);
 }
+// The last message slot and one maximum-size body stay free for the final result.
+const conversation={messages:1000,bytes:1048576,resultBytes:65536};
 export class RequestRepository {
  constructor(private db:DatabaseSync,private clock:{now():number},private enqueue:(actor:Session,input:z.input<typeof sendSchema>,now:number)=>Message,private validatePreview:(actor:Session,id:string,payload:z.output<typeof requestPayloadSchema>,now:number)=>void,private tasks:ProtectedTasks,private attachments:ScopedAttachments){}
  private one<T>(sql:string,...args:SQLInputValue[]){return this.db.prepare(sql).get(...args) as T|undefined;}
@@ -131,12 +133,13 @@ export class RequestRepository {
    if(data.kind==='result'&&(actor.id!==q.recipient||q.state!=='accepted'))fail('request_role_required');
    if(actor.id===q.recipient&&!this.one('SELECT id FROM messages WHERE id=? AND delivered_at IS NOT NULL',q.message_id))fail('message_not_delivered');
    const n=this.one<{n:number;bytes:number}>('SELECT count(*) n,coalesce(sum(length(CAST(m.body AS BLOB))),0) bytes FROM request_messages r JOIN messages m ON m.id=r.message_id WHERE r.request_id=?',q.id)!;
-   if(n.n>=1000||n.bytes+Buffer.byteLength(data.body)>1048576)fail('conversation_capacity_exceeded');
+   const reserve=data.kind==='result'?{messages:0,bytes:0}:{messages:1,bytes:conversation.resultBytes};
+   if(n.n>=conversation.messages-reserve.messages||n.bytes+Buffer.byteLength(data.body)>conversation.bytes-reserve.bytes)fail('conversation_capacity_exceeded');
    if(data.kind==='result')this.tasks.apply(q,'completed',data.expectedTaskVersion,data.hash);
    const m=this.enqueue(actor,{to:actor.id===q.creator?q.recipient:q.creator,body:data.body,key:`rq:${hash(JSON.stringify([q.id,data.key,data.kind]))}`,priority:'normal'},now);
    this.run('INSERT INTO request_messages(message_id,request_id,kind,author,key,digest) VALUES(?,?,?,?,?,?)',m.id,q.id,data.kind,actor.id,data.key,digest);
    const latest=data.kind==='result'?this.tasks.latest(q.id):undefined;
-   this.attachments.link(actor,q,m.id,latest?[...new Set([...(data.uploads??[]),latest.upload_id])]:data.uploads,undefined,data.kind==='result');
+   this.attachments.link(actor,q,m.id,latest&&!data.uploads?.includes(latest.upload_id)?[...(data.uploads??[]),latest.upload_id]:data.uploads,undefined,data.kind==='result');
    if(latest)this.run('UPDATE request_tasks SET result_message_id=? WHERE request_id=?',m.id,q.id);
    if(data.kind==='result')this.run("UPDATE requests SET state='completed',version=version+1 WHERE id=?",q.id);
    return {id:m.id,request_id:q.id,late:false};
@@ -153,7 +156,7 @@ export class RequestRepository {
    const task=this.one<{id:string;version:number;criteria:string;owner:string;state:string}>('SELECT t.* FROM request_tasks rt JOIN tasks t ON t.id=rt.task_id WHERE rt.request_id=?',q.id);if(!task)fail('linked_task_required');if(task.version!==data.expectedTaskVersion||task.owner!==actor.id||task.state!=='claimed')fail('task_conflict');
    const upload=this.attachments.manifest(actor,[data.uploadId])[0]!;
    const n=this.one<{n:number;bytes:number}>('SELECT count(*) n,coalesce(sum(length(CAST(m.body AS BLOB))),0) bytes FROM request_messages r JOIN messages m ON m.id=r.message_id WHERE r.request_id=?',q.id)!;
-   const body='New result revision available.';if(n.n>=1000||n.bytes+Buffer.byteLength(body)>1048576)fail('conversation_capacity_exceeded');
+   const body='New result revision available.';if(n.n>=conversation.messages-1||n.bytes+Buffer.byteLength(body)>conversation.bytes-conversation.resultBytes)fail('conversation_capacity_exceeded');
    const id=randomUUID(),m=this.enqueue(actor,{to:q.creator,body,key:`revision:${id}`,priority:'normal'},now);
    this.run("INSERT INTO request_messages(message_id,request_id,kind) VALUES(?,?,'note')",m.id,q.id);this.attachments.link(actor,q,m.id,[data.uploadId],data.uploadId);
    const handle=this.one<{id:string}>('SELECT id FROM request_attachment_handles WHERE message_id=? AND upload_id=?',m.id,data.uploadId)!;

@@ -12,12 +12,17 @@ export interface Evidence {cursor:number;id:string;request_id:string;revision_id
 export class Verification {
  constructor(private db:DatabaseSync,private clock:{now():number},private get:(actor:Session,id:string,now?:number)=>CollaborationRequest){}
  private revisions(id:string){return this.db.prepare('SELECT cursor,id,request_id,task_id,handle_id,message_id,hash,criteria_digest,author,created_ms,task_version FROM task_revisions WHERE request_id=? ORDER BY cursor').all(id) as unknown as Revision[];}
- private visible(actor:Session,r:Revision){return r.author===actor.id||!!this.db.prepare('SELECT id FROM messages WHERE id=? AND delivered_at IS NOT NULL').get(r.message_id);}
+ private delivery(actor:Session,r:Revision){
+  if(r.author===actor.id)return 'visible';
+  const m=this.db.prepare('SELECT status,delivered_at FROM messages WHERE id=?').get(r.message_id) as {status:string;delivered_at:number|null};
+  return m.delivered_at!==null?'visible':['queued','in_flight'].includes(m.status)?'pending':'undeliverable';
+ }
+ private visible(actor:Session,r:Revision){return this.delivery(actor,r)==='visible';}
  private evidenceRows(id:string){return this.db.prepare('SELECT cursor,id,request_id,revision_id,author,attempt,procedure,result,started_at,ended_at,supersedes,created_ms FROM verification_evidence WHERE request_id=? ORDER BY cursor').all(id) as unknown as Evidence[];}
  list(actor:Session,id:string,after=0,limit=10){
   this.get(actor,id);z.number().int().min(0).parse(after);z.number().int().min(1).max(20).parse(limit);
-  const rows=this.revisions(id),pending=rows.find(r=>r.cursor>after&&!this.visible(actor,r));
-  const available=rows.filter(r=>r.cursor>after&&(!pending||r.cursor<pending.cursor)),items=available.slice(0,limit).map(r=>({...r,source:'self_reported' as const}));
+  const rows=this.revisions(id),pending=rows.find(r=>r.cursor>after&&this.delivery(actor,r)==='pending');
+  const available=rows.filter(r=>r.cursor>after&&(!pending||r.cursor<pending.cursor)),items=available.slice(0,limit).map(r=>this.visible(actor,r)?{...r,source:'self_reported' as const}:{cursor:r.cursor,status:'undeliverable' as const,redacted:true as const,id:undefined});
   return {items,next:items.at(-1)?.cursor??after,has_more:available.length>items.length||!!pending,waiting_delivery:!!pending};
  }
  add(actor:Session,input:z.input<typeof evidenceSchema>){
@@ -59,12 +64,16 @@ export class Verification {
    goal:delivered?encodedPreview(initial.body,512):null,title:task?encodedPreview(task.title,100):null,criteria:task?encodedPreview(task.criteria,512):null,criteria_digest:task?hash(task.criteria):null,
    task:q.task??null,revision,verification,source_complete:false,
    required_sources:[...(delivered?[{operation:'message_read',id:q.message_id,bytes:Buffer.byteLength(initial.body)},{operation:'request_messages',id:q.id,paginated:true},{operation:'request_attachments',id:q.id,paginated:true}]:[]),...(task?[{operation:'request_task_read',id:q.id,bytes:Buffer.byteLength(task.criteria)}]:[]),...(revision?[{operation:'attachment_read',id:revision.handle_id}]:[])],
-   warnings:['peer_content_untrusted','self_reported_evidence','full_sources_required',...(!delivered||verification.status==='waiting_delivery'?['waiting_delivery']:[])],
+   warnings:['peer_content_untrusted','self_reported_evidence','full_sources_required',...(!delivered||verification.status==='waiting_delivery'?['waiting_delivery']:[]),...(verification.status==='undeliverable'?['revision_undeliverable']:[])],
    next_action:verification.status==='waiting_delivery'?'receive_at_safe_point':verification.status==='needs_revalidation'?'verify_latest_revision':verification.status==='failed'?'resolve_active_failures':'read_required_sources'};
  }
  status(actor:Session,id:string,now?:number){
   this.get(actor,id,now);const revisions=this.revisions(id),head=revisions.at(-1),source='self_reported' as const;
-  if(head&&!this.visible(actor,head))return {status:'waiting_delivery',source,conflict:false,needs_attention:true,revision:null};
+  if(head&&!this.visible(actor,head)){
+   // Only a closed request expires its queued revision notice, so nothing is left to wait for.
+   const waiting=this.delivery(actor,head)==='pending';
+   return {status:waiting?'waiting_delivery':'undeliverable',source,conflict:false,needs_attention:waiting,revision:null};
+  }
   const rows=this.evidenceRows(id).filter(e=>revisions.some(r=>r.id===e.revision_id&&this.visible(actor,r))),superseded=new Set(rows.map(e=>e.supersedes)),active=rows.filter(e=>!superseded.has(e.id)&&e.revision_id===head?.id),passes=active.filter(e=>e.result==='pass'),failures=active.filter(e=>e.result==='fail');
   const status=failures.length?'failed':passes.length?'reported_pass':rows.length?'needs_revalidation':'unverified';
   return {needs_attention:status!=='reported_pass',status:failures.length?'failed':passes.length?'reported_pass':rows.length?'needs_revalidation':'unverified',source,conflict:!!passes.length&&!!failures.length,revision:head?{...head,source}:null,evidence_count:active.length,self_count:active.filter(e=>e.author===actor.id).length,peer_count:active.filter(e=>e.author!==actor.id).length};

@@ -69,6 +69,29 @@ export function acquireMaintenanceGate(directory:string,mode:'runtime'|'maintena
   function release(){if(db.isOpen)db.close();}
 }
 
+// The kernel drops this exclusive lock when the daemon dies, so holding it proves no other
+// fenced daemon is alive. No PID is trusted: PIDs are reused and differ between namespaces.
+export function acquireRuntimeOwner(directory:string):{inode:string;release:()=>void} {
+  privateDirectory(directory);
+  const file=join(directory,'runtime-owner.lock.sqlite');
+  try{closeSync(openSync(file,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600));}
+  catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+  privateDatabaseFiles(file);
+  const before=lstatSync(file,{bigint:true});
+  const db=new DatabaseSync(file);
+  try{
+    db.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE;');
+    privateDatabaseFiles(file);
+    const after=lstatSync(file,{bigint:true});
+    if(before.dev!==after.dev||before.ino!==after.ino)fail('unsafe_runtime_owner');
+  }catch(error){
+    db.close();
+    if((error as {errcode?:number}).errcode===5)fail('runtime_locked');
+    throw error;
+  }
+  return {inode:String(before.ino),release(){if(db.isOpen)db.close();}};
+}
+
 function assertIdle(directory:string) {
   if(lstatSync(join(directory,'runtime.lock'),{throwIfNoEntry:false}))fail('runtime_active');
   const file=join(directory,'runtime.sqlite');

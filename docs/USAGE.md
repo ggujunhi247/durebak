@@ -203,7 +203,7 @@ node dist/cli.js export TASK_ID --session "$HOME/.durebak-sessions/builder.json"
 node dist/cli.js revoke SESSION_ID
 ```
 
-회수된 alias는 재사용하지 않는다. 새로운 alias로 등록한다. 강제 종료 후 runtime_locked가 나오면 data directory의 runtime.lock에 기록된 PID가 실제로 종료됐는지 OS에서 확인한 후 해당 lock 파일만 제거하고 다시 시작한다. 실행 중인 서버의 lock은 제거하지 않는다. DB/WAL/SHM은 임의 삭제하지 않는다. 미완료 claimed 작업은 자동 재실행하거나 다른 세션에 넘기지 않으며 생성자가 취소하고 새 작업을 만들 수 있다.
+회수된 alias는 재사용하지 않는다. 새로운 alias로 등록한다. register가 credential 파일을 저장하지 못하면 방금 만든 세션을 회수하고 `credential_write_failed`를 반환한다. register가 `response_uncertain`으로 끝나면 토큰 없는 세션이 남았을 수 있다. 다른 alias로 등록한 뒤 `call sessions`에서 그 세션을 찾아 `revoke`한다. 강제 종료나 재부팅 뒤에는 다음 serve가 남은 runtime.lock을 자동으로 교체한다. 데몬은 실행 중에 `runtime-owner.lock.sqlite`를 독점 잠금으로 보유하며, 이 잠금은 프로세스가 끝나면 운영체제가 해제한다. 이 파일은 지우거나 바꾸지 않는다. 이 방식을 지원하지 않는 이전 버전이 남긴 lock, 손상된 lock, 다른 잠금 파일을 가리키는 lock은 자동으로 교체하지 않는다. 이때 runtime_locked가 나오면 data directory의 runtime.lock에 기록된 PID가 실제로 종료됐는지 OS에서 확인한 후 해당 lock 파일만 제거하고 다시 시작한다. 실행 중인 서버의 lock은 제거하지 않는다. DB/WAL/SHM은 임의 삭제하지 않는다. 미완료 claimed 작업은 자동 재실행하거나 다른 세션에 넘기지 않으며 생성자가 취소하고 새 작업을 만들 수 있다.
 
 ## 감사 커서 v2 (DB schema 3)
 
@@ -331,7 +331,7 @@ revision이 있는 작업의 결과 `request_message`에는 최신 hash와 작�
 
 `request_review_status {id}`에서 현재 검토 판정, 최신 배포 보고와 최근 기록을 읽습니다. 더 오래된 기록은 `request_review_history {id,reviewAfter?,deploymentAfter?,limit?}`에서 각각의 다음 커서로 읽습니다. `durebak dashboard`는 참여 요청의 실행 관측, 테스트 보고, 리뷰 판정, 배포 보고를 각각 표시합니다. 실행 관측의 출처는 현재 실험용 모의 실행 원장이며, `reported_published`의 출처는 참여자의 보고입니다. 리뷰 승인과 배포 보고는 사용자 권한을 부여하거나 병합·게시를 실행하지 않습니다.
 
-`request_verification {id}`는 `unverified`, `reported_pass`, `failed`, `needs_revalidation`, `waiting_delivery`를 반환합니다. 최신 revision의 활성 실패가 하나라도 있으면 실패이며 통과와 공존하면 conflict입니다. 이전 revision 보고만 있으면 재검증이 필요합니다. 이것은 두레박이 명령을 실행했다는 증명이 아닙니다. `request_evidence_list`는 본문 없는 metadata 페이지, `request_evidence_read`는 procedure 원문 범위 조회입니다.
+`request_verification {id}`는 `unverified`, `reported_pass`, `failed`, `needs_revalidation`, `waiting_delivery`, `undeliverable`을 반환합니다. `undeliverable`은 최신 revision이 전달되기 전에 요청이 종료되어 더 기다려도 받을 수 없다는 뜻이며, `request_review_status`에도 같은 값이 나옵니다. `request_revisions`는 이런 항목을 내용 없이 `redacted`로 표시하고 cursor를 진행합니다. 최신 revision의 활성 실패가 하나라도 있으면 실패이며 통과와 공존하면 conflict입니다. 이전 revision 보고만 있으면 재검증이 필요합니다. 이것은 두레박이 명령을 실행했다는 증명이 아닙니다. `request_evidence_list`는 본문 없는 metadata 페이지, `request_evidence_read`는 procedure 원문 범위 조회입니다.
 
 `request_bundle {id}`는 목표·기준 미리보기, 정확한 기준 digest, 전달된 최신 revision, 검증 상태와 필요한 원문 참조를 모델 호출 없이 묶습니다. `source_complete:false`이므로 작업 전에 required_sources를 모두 읽어야 합니다. 승인·ACK·수락·호스트 wake를 하지 않습니다. alpha.5 소스 기능이며 배포된 alpha.4에는 소급 적용되지 않습니다.
 

@@ -30,7 +30,7 @@ export interface ReviewRecord extends RecordFields {
 export interface DeploymentRecord extends RecordFields {
   review_id:string;commit_sha:string;artifact_sha:string;outcome:z.output<typeof outcome>;evidence_url:string;source:'self_reported';
 }
-interface Head {id:string;author:string;delivered_at:number|null}
+interface Head {id:string;author:string;delivered_at:number|null;message_status:string}
 
 const reviewSelect="SELECT cursor,id,request_id,revision_id,author,decision,note,created_ms,'independent_review' AS source";
 const deploymentSelect="SELECT cursor,id,request_id,revision_id,review_id,author,commit_sha,artifact_sha,outcome,evidence_url,created_ms,'self_reported' AS source";
@@ -43,7 +43,7 @@ export class ReviewRecords {
   private one<T>(sql:string,...args:SQLInputValue[]){return this.db.prepare(sql).get(...args) as T|undefined;}
   private all<T>(sql:string,...args:SQLInputValue[]){return this.db.prepare(sql).all(...args) as unknown as T[];}
   private head(id:string){
-    return this.one<Head>('SELECT r.id,r.author,m.delivered_at FROM task_revisions r JOIN messages m ON m.id=r.message_id WHERE r.request_id=? ORDER BY r.cursor DESC LIMIT 1',id);
+    return this.one<Head>('SELECT r.id,r.author,m.delivered_at,m.status AS message_status FROM task_revisions r JOIN messages m ON m.id=r.message_id WHERE r.request_id=? ORDER BY r.cursor DESC LIMIT 1',id);
   }
   private visible(actor:Session,head:Head){return head.author===actor.id||head.delivered_at!==null;}
   private writableHead(actor:Session,q:CollaborationRequest,revisionId:string){
@@ -127,7 +127,7 @@ export class ReviewRecords {
     const review=visible?this.activeReview(q,visible.id):undefined;
     const deployment=visible?this.one<DeploymentRecord>(deploymentSelect+' FROM deployment_evidence WHERE request_id=? AND revision_id=? ORDER BY cursor DESC LIMIT 1',id,visible.id):undefined;
     return {
-      status:!head?'not_applicable' as const:!visible?'waiting_delivery' as const:review?.decision??'needs_review' as const,
+      status:!head?'not_applicable' as const:!visible?(['queued','in_flight'].includes(head.message_status)?'waiting_delivery' as const:'undeliverable' as const):review?.decision??'needs_review' as const,
       revision_id:visible?.id??null,active_reviews:review?[review]:[],latest_deployment:deployment??null
     };
   }

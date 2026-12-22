@@ -27,7 +27,7 @@ export class ScopedAttachments {
   });
  }
  manifest(actor:Session,ids:string[]=[]){
-  uploadsSchema.parse(ids);if(new Set(ids).size!==ids.length)fail('duplicate_attachment');
+  if(new Set(ids).size!==ids.length)fail('duplicate_attachment');
   return ids.map(id=>{const u=this.upload(actor,id);return {id:u.id,name:u.name,hash:u.hash,bytes:u.bytes,visibility:'request-private' as const,public_copy_exists:this.isPublic(actor.workspace,u.hash)};});
  }
  preview(actor:Session,ids:string[]=[]){return this.manifest(actor,ids).map(u=>({...u,name:encodedPreview(u.name,100),name_truncated:u.name!==encodedPreview(u.name,100)}));}

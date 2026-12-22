@@ -5,6 +5,11 @@
 - Security: clients now check that the listener on the recorded port is this daemon (HMAC challenge with a private key in `connection.json`) before sending a session or admin token, so a stale descriptor after a crash cannot leak tokens to another local user's listener.
 - Security: ship `npm-shrinkwrap.json` in the package so signed automatic updates (and npm installs) pin every dependency version and integrity hash, not only the durebak tarball.
 - Escape bidi and C1 control characters in CLI JSON output, as the dashboard already does.
+- Restart after a crash or reboot without deleting `runtime.lock` by hand: the daemon holds a kernel-released lock, so the next start can tell that the previous owner is gone. Locks left by older versions still need the manual check.
+- Report `undeliverable` instead of waiting forever when a request closes before its result revision is delivered.
+- Deliver a request's follow-up messages only after its question; `message_status` reports `waiting_question` meanwhile.
+- Accept ten caller uploads on a revision-backed result, and keep room for the final result in a full conversation.
+- Revoke the new session and report `credential_write_failed` when `register` cannot save its credential file.
 
 ## 0.1.0-alpha.29 — 2026-12-10
 

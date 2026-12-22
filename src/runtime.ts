@@ -10,6 +10,7 @@ import { Store } from './store.js';
 import { DomainError, fail, helloProof, sendSchema, taskSchema, type Session } from './domain.js';
 import {assertNoPendingNpmUpdate} from './update-installation.js';
 import {acquireRuntimeMaintenance} from './update-inventory.js';
+import {acquireRuntimeOwner} from './database.js';
 import {managedBindSchema,managedPolicySchema,managedRenewSchema} from './managed-control.js';
 import {revisionSchema,evidenceSchema} from './verification.js';
 import {reviewSchema,deploymentSchema} from './review-records.js';
@@ -163,16 +164,31 @@ export async function startRuntime(directory: string) {
   assertNoPendingNpmUpdate();
   const release=acquireRuntimeMaintenance(directory);
   try{
-    const runtime=await openRuntime(directory);
-    let closing:Promise<void>|undefined;
-    return {...runtime,close:()=>closing??=runtime.close().finally(release)};
+    const owner=acquireRuntimeOwner(directory);
+    try{
+      const runtime=await openRuntime(directory,owner.inode);
+      let closing:Promise<void>|undefined;
+      return {...runtime,close:()=>closing??=runtime.close().finally(()=>{owner.release();release();})};
+    }catch(error){owner.release();throw error;}
   }catch(error){release();throw error;}
 }
 
-async function openRuntime(directory:string) {
+// Call only while holding the owner fence. A marker naming this same fence file was left by a
+// dead daemon. Markers from older daemons (no fence), unreadable ones, and ones naming a
+// replaced fence file prove nothing, so they still need the manual check in docs/USAGE.md.
+function clearDeadMarker(lockPath: string, fence: string) {
+  let marker: unknown;
+  try { marker = JSON.parse(readFileSync(lockPath, 'utf8')); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; fail('runtime_locked'); }
+  if (!z.object({ fence: z.literal(fence) }).safeParse(marker).success) fail('runtime_locked');
+  unlinkSync(lockPath);
+}
+
+async function openRuntime(directory:string,fence:string) {
   const lockPath = join(directory, 'runtime.lock');
   const instance = randomBytes(16).toString('hex');
-  try { writeFileSync(lockPath, JSON.stringify({ pid: process.pid, instance }), { flag: 'wx', mode: 0o600 }); }
+  clearDeadMarker(lockPath, fence);
+  try { writeFileSync(lockPath, JSON.stringify({ pid: process.pid, instance, fence }), { flag: 'wx', mode: 0o600 }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') fail('runtime_locked'); throw error; }
   let store: Store;
   try { store = new Store(directory); } catch (error) { unlinkSync(lockPath); throw error; }
@@ -240,7 +256,8 @@ async function openRuntime(directory:string) {
     await new Promise<void>(resolve => server.close(() => resolve()));
     store.close();
     if (JSON.parse(readFileSync(lockPath, 'utf8')).instance === instance) {
-      for (const file of ['runtime.lock', 'connection.json', 'admin.json']) unlinkSync(join(directory, file));
+      // The marker goes last: once it is gone, another daemon may write its own connection files.
+      for (const file of ['connection.json', 'admin.json', 'runtime.lock']) unlinkSync(join(directory, file));
     }
   } };
 }

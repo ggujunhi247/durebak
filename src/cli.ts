@@ -151,13 +151,18 @@ async function main() {
     const directory = selectedDirectory();
     const file = values.out !== undefined ? resolve(required(values.out,'out')) : managedCredentialPath(directory);
     const fd = openSync(file, 'wx', 0o600);
-    let registered = false;
+    let saved = false;
     try {
       const result = z.object({ session:z.object({ id:z.string() }).passthrough(), token:z.string() }).parse(await adminCall(directory,'/v1/register',args));
-      registered = true;
-      writeFileSync(fd, JSON.stringify({ data_dir:directory, ...result })+'\n');
+      try { writeFileSync(fd, JSON.stringify({ data_dir:directory, ...result })+'\n'); }
+      catch {
+        // The token exists only in this process; without the file nobody can use the session.
+        await adminCall(directory,'/v1/revoke',{ id:result.session.id });
+        fail('credential_write_failed');
+      }
+      saved = true;
       output({ session:result.session, credential_file:file });
-    } finally { closeSync(fd); if (!registered) unlinkSync(file); }
+    } finally { closeSync(fd); if (!saved) unlinkSync(file); }
     return;
   }
   if(command==='managed-bind'){
