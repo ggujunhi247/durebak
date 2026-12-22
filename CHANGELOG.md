@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.30 — 2026-12-22
 
 - Security: clients now check that the listener on the recorded port is this daemon (HMAC challenge with a private key in `connection.json`) before sending a session or admin token, so a stale descriptor after a crash cannot leak tokens to another local user's listener.
 - Security: ship `npm-shrinkwrap.json` in the package so signed automatic updates (and npm installs) pin every dependency version and integrity hash, not only the durebak tarball.
