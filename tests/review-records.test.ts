@@ -46,9 +46,13 @@ test('independent review requires the creator and delivery of the current revisi
   const changes=f.store.requestReview(f.creator,{...input,decision:'changes_requested',note:'Fix the race',key:'changes'});
   assert.deepEqual(f.store.requestReviewStatus(f.creator,f.id).active_reviews.map(item=>item.id),[changes.id]);
   assert.equal(f.store.requestReviewStatus(f.creator,f.id).status,'changes_requested');
+  const record=()=>f.store.record(f.creator,f.store.requestGet(f.creator,f.id).task!.id).markdown;
+  assert.match(record(),/Review of latest revision: changes_requested/);
+  f.submit('two',3);assert.match(record(),/Review of latest revision: waiting_delivery/);f.deliver();
+  assert.match(record(),/Review of latest revision: needs_review/);
   f.reopen();
   assert.deepEqual(f.store.requestReview(f.creator,input),approval);
-  assert.equal(f.store.requestReviewStatus(f.creator,f.id).status,'changes_requested');
+  assert.equal(f.store.requestReviewStatus(f.creator,f.id).status,'needs_review');
 });
 
 test('manually reported deployment is scoped to the exact approved revision and preserves prior attempts',t=>{
