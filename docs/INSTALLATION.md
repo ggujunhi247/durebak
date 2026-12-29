@@ -11,7 +11,7 @@
 | 개발 소스 | [저장소](https://github.com/ggujunhi247/durebak) | 아직 배포되지 않은 변경 포함 가능 |
 | 게시 절차 | [Release runbook](RELEASING.md) | CI/CD·OIDC·게시 재시도 및 검증 |
 
-2026-10-11 최종 검증 시 npm `alpha`는 `0.1.0-alpha.24`, `latest`는 `0.1.0-alpha.2`이며, GitHub에는 `v0.1.0-alpha.24` 배포 파일이 있습니다. 이는 조회 시점의 기록입니다. 설치 직전 아래 명령으로 다시 확인하세요. alpha.23과 alpha.24의 초기 npm CI 시도는 실패했지만, alpha.24는 trusted publisher 등록 후 게시·파일 일치·재설치 검증을 완료했습니다. GitHub 파일 배포와 npm 게시 결과는 계속 구분합니다. `latest`가 가장 최근 alpha라고 가정하지 마세요.
+npm의 `alpha` 태그가 최신 alpha 버전을 가리킵니다. `latest`는 오래된 `0.1.0-alpha.2`에 머물러 있으므로 `durebak@latest`나 버전 없는 `durebak`으로 설치하지 마세요. 설치 직전 아래 명령으로 실제 게시 버전을 확인하세요.
 
 ## npm 설치·업데이트
 
@@ -30,22 +30,22 @@ npm install --global durebak@alpha --registry=https://registry.npmjs.org
 durebak --version
 ```
 
-버전을 고정하려면 실제 게시를 확인한 버전을 지정합니다. 다음은 실제 게시와 재설치를 검증한 alpha.24 고정 설치 명령입니다.
+버전을 고정하려면 실제 게시를 확인한 버전을 지정합니다. `VERSION`을 위에서 확인한 값으로 바꾸세요. alpha.30에는 보안 수정이 있으므로 그 이전 버전으로 고정하지 마세요.
 
 ```sh
-npm install --global durebak@0.1.0-alpha.24 --registry=https://registry.npmjs.org
+npm install --global durebak@VERSION --registry=https://registry.npmjs.org
 ```
 
 일시 실행은 `npx --yes durebak@alpha --help`입니다. 서버·MCP처럼 계속 실행할 구성은 정확한 버전 또는 전역 설치를 선택하세요. `npx`를 다시 호출했다고 이미 실행 중인 서버가 갱신되지는 않습니다.
 
 ## GitHub 배포 파일 설치
 
-npm 게시가 아직 안 된 버전은 [해당 GitHub Release](https://github.com/ggujunhi247/durebak/releases/tag/v0.1.0-alpha.24)의 `.tgz`와 `SHA256SUMS`를 받습니다. 버전 URL의 공식 파일만 사용하고 내려받은 `.tgz`의 SHA256을 비교하세요. SHA256은 파일 일치 검사이며, 같은 배포처에서 받은 checksum만으로 독립적인 게시자 서명을 증명하지는 않습니다.
+npm 게시가 아직 안 된 버전은 [GitHub Releases](https://github.com/ggujunhi247/durebak/releases)에서 해당 버전의 `.tgz`와 `SHA256SUMS`를 받습니다. 버전 URL의 공식 파일만 사용하고 내려받은 `.tgz`의 SHA256을 비교하세요. SHA256은 파일 일치 검사이며, 같은 배포처에서 받은 checksum만으로 독립적인 게시자 서명을 증명하지는 않습니다.
 
-예를 들어 alpha.24 파일을 받은 디렉터리에서 macOS는 `shasum -a 256 --check SHA256SUMS`, Linux는 `sha256sum --check SHA256SUMS`를 실행합니다. 성공한 파일만 설치합니다.
+파일을 받은 디렉터리에서 macOS는 `shasum -a 256 --check SHA256SUMS`, Linux는 `sha256sum --check SHA256SUMS`를 실행합니다. 성공한 파일만 설치합니다.
 
 ```sh
-npm install --global ./durebak-0.1.0-alpha.24.tgz
+npm install --global ./durebak-VERSION.tgz
 durebak --version
 ```
 
@@ -92,7 +92,7 @@ GitHub 릴리스 알림은 그 릴리스가 게시됐다는 뜻입니다. npm �
 durebak update-check --channel alpha
 durebak update status
 durebak update enable --mode notify --channel alpha
-durebak update pin 0.1.0-alpha.24
+durebak update pin VERSION
 durebak update unpin
 durebak update disable
 ```

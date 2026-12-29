@@ -26,11 +26,12 @@ export function expireRequestsWithinTransaction(db:DatabaseSync,now:number){
  const tasks=new ProtectedTasks(db),rows=db.prepare("SELECT * FROM requests WHERE state IN ('pending','accepted') AND deadline_at<=?").all(now) as unknown as StoredRequest[];
  for(const q of rows){
   db.prepare("UPDATE requests SET state='timed_out',version=version+1 WHERE id=?").run(q.id);
-  tasks.timeout(q.id);
+  tasks.cancelOpen(q.id);
   for(const recipient of [q.creator,q.recipient])db.prepare('INSERT OR IGNORE INTO request_controls(request_id,recipient,reason,created_ms) VALUES(?,?,?,?)').run(q.id,recipient,'timed_out',now);
   db.prepare("UPDATE messages SET status='expired',lease_until=NULL WHERE status='queued' AND id IN (SELECT message_id FROM request_messages WHERE request_id=?)").run(q.id);
  }
- db.prepare("UPDATE messages SET status='expired',lease_until=NULL WHERE (status='queued' OR (status='in_flight' AND lease_until<=?)) AND id IN (SELECT rm.message_id FROM request_messages rm JOIN requests r ON r.id=rm.request_id WHERE r.state IN ('cancelled','timed_out','rejected','failed'))").run(now);
+ // Runs every second: start from undelivered messages (queue_idx), not from the ever-growing history of closed requests.
+ db.prepare("UPDATE messages SET status='expired',lease_until=NULL WHERE id IN (SELECT m.id FROM sessions s CROSS JOIN messages m ON m.recipient=s.id AND m.status IN ('queued','in_flight') JOIN request_messages rm ON rm.message_id=m.id JOIN requests r ON r.id=rm.request_id WHERE (m.status='queued' OR m.lease_until<=?) AND r.state IN ('cancelled','timed_out','rejected','failed'))").run(now);
 }
 // The last message slot and one maximum-size body stay free for the final result.
 const conversation={messages:1000,bytes:1048576,resultBytes:65536};
@@ -46,6 +47,19 @@ export class RequestRepository {
  private snapshot(q:StoredRequest,actor:Session):CollaborationRequest {const {key:_,digest:__,...result}=q;const task=this.tasks.summary(actor,q);return {...result,...(task?{task}:{})};}
  private notice(q:StoredRequest,reason:string,now:number){
   for(const recipient of [q.creator,q.recipient])this.run('INSERT OR IGNORE INTO request_controls(request_id,recipient,reason,created_ms) VALUES(?,?,?,?)',q.id,recipient,reason,now);
+ }
+ private closeUnfinished(q:StoredRequest,reason:string,now:number){
+  this.notice(q,reason,now);
+  this.run("UPDATE messages SET status='expired',lease_until=NULL WHERE status='queued' AND id IN (SELECT message_id FROM request_messages WHERE request_id=?)",q.id);
+ }
+ // A revoked session can neither answer nor read, so tell its peers now instead of at the deadline.
+ cancelForRevokedWithinTransaction(sessionId:string){
+  const now=this.clock.now();this.expireWithinTransaction(now);
+  for(const q of this.all<StoredRequest>("SELECT * FROM requests WHERE state IN ('pending','accepted') AND (creator=? OR recipient=?)",sessionId,sessionId)){
+   this.tasks.cancelOpen(q.id);
+   this.run("UPDATE requests SET state='cancelled',version=version+1,reason_code='participant_revoked' WHERE id=?",q.id);
+   this.closeUnfinished(q,'cancelled',now);
+  }
  }
  // Only call this method inside the caller's transaction. No nested transaction.
  expireWithinTransaction(now=this.clock.now()){
@@ -107,10 +121,7 @@ export class RequestRepository {
    if(['rejected','failed'].includes(state)&&(!data.reasonCode||!data.detail))fail('reason_required');
    this.tasks.apply(q,state,data.expectedTaskVersion);
    this.run('UPDATE requests SET state=?,version=version+1,reason_code=?,detail=? WHERE id=?',state,data.reasonCode??null,data.detail??null,id);
-   if(state!=='accepted'){
-    this.notice(q,state,now);
-    this.run("UPDATE messages SET status='expired',lease_until=NULL WHERE status='queued' AND id IN (SELECT message_id FROM request_messages WHERE request_id=?)",id);
-   }
+   if(state!=='accepted')this.closeUnfinished(q,state,now);
    return this.snapshot(this.visible(actor,id),actor);
   });
  }

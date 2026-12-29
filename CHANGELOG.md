@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Report `not_found` when `revoke` names an unknown session instead of claiming it was revoked.
+- Revoking a session now cancels its open requests with reason `participant_revoked` and notifies the peer at once, instead of leaving the peer waiting until the deadline. `message_status` reports `recipient_revoked` for messages still queued to a revoked session.
+- Keep the once-a-second expiry sweep fast as request history grows: expiring messages no longer scans every closed request.
+- Show the review decision for the latest revision in exported task records. Records exported by an earlier version differ from new ones, so export to a new path (`export_conflict` otherwise).
+- Update `@modelcontextprotocol/sdk` to 1.32.3.
+
 ## 0.1.0-alpha.30 — 2026-12-22
 
 - Security: clients now check that the listener on the recorded port is this daemon (HMAC challenge with a private key in `connection.json`) before sending a session or admin token, so a stale descriptor after a crash cannot leak tokens to another local user's listener.

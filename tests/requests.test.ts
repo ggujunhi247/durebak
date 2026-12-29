@@ -259,3 +259,21 @@ test('a follow-up is never delivered when its question expired undelivered',t=>{
  advance(7000);assert.equal(store.receive(b).items.length,0);assert.equal(store.queueStatus(b).retry_after_ms,null);
  advance(600000);assert.equal(store.receive(b).items.length,0);assert.equal(store.messageStatus(a,note.id).status,'expired');
 });
+test('revoking a participant closes its open requests and tells the peer at once',t=>{
+ const {store,a,b,c,advance}=fixture(t),make=(from:typeof a,to:string,key:string)=>store.requestCreate(from,{to,body:'q',key,task:{title:'t',criteria:'c'}});
+ const accepted=make(a,b.id,'accepted'),done=make(a,b.id,'done');advance(5000);store.receive(b);
+ for(const q of [accepted,done])store.requestTransition(b,q.id,1,'accepted',{expectedTaskVersion:1});
+ store.requestMessage(b,{id:done.id,version:2,kind:'result',body:'r',key:'r',expectedTaskVersion:2,hash:store.putArtifact(b,'r').hash});
+ const pending=make(a,b.id,'pending'),created=make(b,c.id,'created'),other=make(a,c.id,'other');
+ const plain=store.send(a,{to:b.id,body:'x',key:'plain'});
+ store.revoke(b.id);
+ for(const id of [accepted.id,pending.id]){
+  const q=store.requestGet(a,id);assert.equal(q.state,'cancelled');assert.equal(q.reason_code,'participant_revoked');assert.equal(q.task?.state,'cancelled');
+ }
+ assert.equal(store.requestGet(c,created.id).state,'cancelled');
+ assert.equal(store.requestGet(a,done.id).state,'completed');assert.equal(store.requestGet(a,other.id).state,'pending');
+ assert.deepEqual(store.requestControls(a).items.map(n=>[n.request_id,n.reason]).sort(),[[accepted.id,'cancelled'],[pending.id,'cancelled']].sort());
+ assert.equal(store.requestControls(c).items.length,1);
+ assert.equal(store.messageStatus(a,pending.message_id).status,'expired');assert.equal(store.messageStatus(a,plain.id).reason,'recipient_revoked');
+ store.revoke(b.id);assert.equal(store.requestControls(a).items.length,2);
+});
