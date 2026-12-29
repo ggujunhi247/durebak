@@ -47,6 +47,7 @@ test('credentials are verified, revoked and bound to one session', t => {
   const { store, a } = fixture(t);
   assert.equal(store.authenticate(a.token)?.id, a.session.id);
   assert.equal(store.authenticate('wrong'), null);
+  assert.throws(() => store.revoke('no-such-session'), /not_found/);
   store.revoke(a.session.id);
   assert.equal(store.authenticate(a.token), null);
 });

@@ -1,4 +1,4 @@
-# 구현 현황 — 0.1.0-alpha.5
+# 구현 현황
 
 이 문서는 실행 가능한 범위를 설명한다. 전체 제품 스펙 v0.4는 목표 계약이며 이 alpha에서 모두 충족하지 않는다.
 
@@ -17,7 +17,7 @@
 | 조회 | cursor 페이지, 원문 최대 4096 bytes; HTTP 응답 최대 16 KiB |
 | 캐시 | workspace/hash/range/가공기 버전 key, 파생 데이터만 삭제, workspace 256 MiB LRU |
 | 기록 | DB 기준 결정적 Markdown, LLM 0회, 명시적 export만 파일 생성, 덮어쓰기 충돌 거부 |
-| 복구 | 정상 재시작 후 session token·메시지·작업 유지. 강제 종료 stale lock은 사람이 종료 확인 후 제거 |
+| 복구 | 정상 재시작 후 session token·메시지·작업 유지. 강제 종료 뒤에는 다음 serve가 남은 lock을 자동 교체(alpha.30부터, 이전 버전의 lock은 사람이 확인 후 제거) |
 | 배포 준비 | Apache-2.0, lockfile, ignore 규칙, npm allowlist 검사, CI, 보안·기여 문서 |
 
 ## 아직 구현하지 않은 계약

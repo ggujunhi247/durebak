@@ -70,7 +70,13 @@ export class Store {
   authenticate(token: string): Session | null {
     return this.one<Session>('SELECT id,workspace,alias,provider,revoked FROM sessions WHERE token_hash=? AND revoked=0', hash(token)) ?? null;
   }
-  revoke(sessionId: string) { this.run('UPDATE sessions SET revoked=1 WHERE id=?', sessionId); }
+  revoke(sessionId: string) {
+    this.transaction(() => {
+      // A mistyped ID must not look like a revoked credential.
+      if (this.run('UPDATE sessions SET revoked=1 WHERE id=?', sessionId).changes !== 1) fail('not_found');
+      this.requests.cancelForRevokedWithinTransaction(sessionId);
+    });
+  }
   sessions(actor: Session, after = '', limit = 10) {
     z.string().max(200).parse(after); z.number().int().min(1).max(20).parse(limit);
     const rows = this.all<Session>('SELECT id,workspace,alias,provider,revoked FROM sessions WHERE workspace=? AND revoked=0 AND id>? ORDER BY id LIMIT ?', actor.workspace, after, limit+1);
@@ -198,8 +204,8 @@ export class Store {
       const row=this.one<QueuedMessage>('SELECT * FROM messages WHERE id=? AND workspace=? AND (sender=? OR recipient=?)',messageId,actor.workspace,actor.id,actor.id);
       if(!row)fail('not_found');this.maintain(row.recipient,this.clock.now());
       const current=this.one<QueuedMessage>('SELECT * FROM messages WHERE id=?',messageId)!;
-      const state=this.one<{availability:string}>('SELECT availability FROM sessions WHERE id=?',current.recipient)!.availability;
-      const reason=current.status!=='queued'?current.status:state==='paused'?'recipient_paused':state==='busy'&&current.priority!=='urgent'?'recipient_busy':current.due_at>this.clock.now()?'waiting_delay':this.one(`SELECT 1 FROM messages WHERE id=? AND ${awaitsQuestion}`,messageId)?'waiting_question':'ready';
+      const {availability:state,revoked}=this.one<{availability:string;revoked:number}>('SELECT availability,revoked FROM sessions WHERE id=?',current.recipient)!;
+      const reason=current.status!=='queued'?current.status:revoked?'recipient_revoked':state==='paused'?'recipient_paused':state==='busy'&&current.priority!=='urgent'?'recipient_busy':current.due_at>this.clock.now()?'waiting_delay':this.one(`SELECT 1 FROM messages WHERE id=? AND ${awaitsQuestion}`,messageId)?'waiting_question':'ready';
       return {id:current.id,status:current.status,priority:current.priority,due_at:current.due_at,expires_at:current.expires_at,attempts:current.attempts,reason};
     });
   }
@@ -324,8 +330,8 @@ export class Store {
     const linked=this.one<{request_id:string}>('SELECT request_id FROM request_tasks WHERE task_id=?',taskId);
     const verification=linked?this.requestVerification(actor,linked.request_id):null;
     // No model call; the database, not this Markdown projection, remains authoritative.
-    const text = `# ${task.title}\n\nTask: ${task.id}\nState: ${task.state}\nRevision: ${task.version}\nCreated: ${task.created_at}\n\n## Criteria\n\n${task.criteria}\n\n## Result\n\n${task.result_hash ? `sha256:${task.result_hash}` : task.state==='completed'?'Result submitted; private references await delivery.':'No result submitted.'}\n\nCompletion records the owner’s submission; independent verification is not implemented.\n`;
-    const markdown=verification?`${text}\nVerification: ${verification.status}\nSource: self_reported\nNeeds attention: ${verification.needs_attention}\n`:text;
+    const text = `# ${task.title}\n\nTask: ${task.id}\nState: ${task.state}\nRevision: ${task.version}\nCreated: ${task.created_at}\n\n## Criteria\n\n${task.criteria}\n\n## Result\n\n${task.result_hash ? `sha256:${task.result_hash}` : task.state==='completed'?'Result submitted; private references await delivery.':'No result submitted.'}\n\nCompletion records the owner’s submission. It does not prove independent verification.\n`;
+    const markdown=verification?`${text}\nVerification: ${verification.status}\nSource: self_reported\nNeeds attention: ${verification.needs_attention}\nReview of latest revision: ${this.reviews.summary(actor,linked!.request_id).status}\n`:text;
     return { task_id: task.id, version: task.version, hash: hash(markdown), markdown, llm_calls: 0 };
   }
 }

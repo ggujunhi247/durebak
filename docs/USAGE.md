@@ -203,6 +203,8 @@ node dist/cli.js export TASK_ID --session "$HOME/.durebak-sessions/builder.json"
 node dist/cli.js revoke SESSION_ID
 ```
 
+없는 세션 ID를 지정하면 `not_found`를 반환한다. 회수하면 그 세션이 참여한 진행 중 요청은 즉시 `cancelled`(`participant_revoked`)가 되고 상대방은 `request_controls`에서 알림을 받는다. 이미 제출된 결과는 유지된다. 회수된 세션에 남은 일반 메시지는 `message_status`에서 `recipient_revoked`로 표시된다. 호스트에서 실행 중인 작업까지 멈추지는 않는다.
+
 회수된 alias는 재사용하지 않는다. 새로운 alias로 등록한다. register가 credential 파일을 저장하지 못하면 방금 만든 세션을 회수하고 `credential_write_failed`를 반환한다. register가 `response_uncertain`으로 끝나면 토큰 없는 세션이 남았을 수 있다. 다른 alias로 등록한 뒤 `call sessions`에서 그 세션을 찾아 `revoke`한다. 강제 종료나 재부팅 뒤에는 다음 serve가 남은 runtime.lock을 자동으로 교체한다. 데몬은 실행 중에 `runtime-owner.lock.sqlite`를 독점 잠금으로 보유하며, 이 잠금은 프로세스가 끝나면 운영체제가 해제한다. 이 파일은 지우거나 바꾸지 않는다. 이 방식을 지원하지 않는 이전 버전이 남긴 lock, 손상된 lock, 다른 잠금 파일을 가리키는 lock은 자동으로 교체하지 않는다. 이때 runtime_locked가 나오면 data directory의 runtime.lock에 기록된 PID가 실제로 종료됐는지 OS에서 확인한 후 해당 lock 파일만 제거하고 다시 시작한다. 실행 중인 서버의 lock은 제거하지 않는다. DB/WAL/SHM은 임의 삭제하지 않는다. 미완료 claimed 작업은 자동 재실행하거나 다른 세션에 넘기지 않으며 생성자가 취소하고 새 작업을 만들 수 있다.
 
 ## 감사 커서 v2 (DB schema 3)

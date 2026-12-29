@@ -52,5 +52,5 @@ export class ProtectedTasks {
    this.db.prepare("UPDATE tasks SET state='completed',result_hash=?,version=version+1 WHERE id=?").run(resultHash,task.id);
   }else this.db.prepare("UPDATE tasks SET state='cancelled',version=version+1 WHERE id=?").run(task.id);
  }
- timeout(id:string){this.db.prepare("UPDATE tasks SET state='cancelled',version=version+1 WHERE state IN ('pending','claimed') AND id=(SELECT task_id FROM request_tasks WHERE request_id=?)").run(id);}
+ cancelOpen(id:string){this.db.prepare("UPDATE tasks SET state='cancelled',version=version+1 WHERE state IN ('pending','claimed') AND id=(SELECT task_id FROM request_tasks WHERE request_id=?)").run(id);}
 }
